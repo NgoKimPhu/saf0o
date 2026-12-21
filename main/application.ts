@@ -336,6 +336,10 @@ onRenderer('tray:rejectRequest', (e, req) => {
   accounts.rejectRequestForAccount(req.account, req.handlerId, err)
 })
 
+onRenderer('tray:dismissRequest', (e, req) => {
+  accounts.dismissSuccessfulRequest(req.account, req.handlerId)
+})
+
 onRenderer('tray:clearRequests', (e, account) => {
   accounts.clearRequests(account)
 })

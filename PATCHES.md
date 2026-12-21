@@ -761,3 +761,18 @@ Files: `app/tray/Footer/index.js`, `app/tray/Account/Requests/style/saf0o-signin
 `test/app/tray/Footer/index.test.js`.
 
 Upstream-PR candidate: no.
+
+## saf0o: faster signature queue
+
+A burst of dapp signatures was slow. A hot-signer request kept Sign disabled for 1.5 s, and each "Successful" notice stayed
+3.3 s before the next request took review. The delay is now 100 ms (hardware stays 0). `setRequestSuccess` clears a
+non-transaction request after 1 s, or after 500 ms when another signing request waits. Clicking the success notice sends
+`tray:dismissRequest`, which `Accounts.dismissSuccessfulRequest` honours only for a successful non-transaction request.
+Wallet-call batches keep their own 3.3 s settlement dwell.
+
+Files: `app/tray/Footer/index.js`, `app/tray/Footer/RequestCommand/index.js`, `app/tray/Account/Requests/style/index.styl`,
+`main/accounts/index.ts`, `main/application.ts`, `main/ipc/schemas.ts`, `resources/bridge/protocol.js`. Guarded by
+`test/main/accounts/index.test.js`, `test/app/tray/Footer/index.test.js` and
+`test/app/tray/Footer/RequestCommand/index.test.js`.
+
+Upstream-PR candidate: yes.

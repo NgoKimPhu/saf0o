@@ -897,3 +897,23 @@ it('keys request commands by request identity', () => {
 
   expect(footer.renderFooter().key).toBe(handlerId)
 })
+
+it('unlocks a hot-signer signature after 100ms', () => {
+  jest.useFakeTimers()
+  try {
+    renderRequestFooter(
+      { type: 'sign', handlerId: 'hot-sign-delay', account: '0x0000000000000000000000000000000000000001' },
+      'ring'
+    )
+    const sign = screen.getByRole('button', { name: 'Sign message' })
+
+    // WHY: the guard against a stray click stays, but a burst of dapp signatures should not wait 1.5s each
+    expect(sign.disabled).toBe(true)
+    act(() => jest.advanceTimersByTime(99))
+    expect(sign.disabled).toBe(true)
+    act(() => jest.advanceTimersByTime(1))
+    expect(sign.disabled).toBe(false)
+  } finally {
+    jest.useRealTimers()
+  }
+})

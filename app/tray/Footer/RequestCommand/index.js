@@ -894,8 +894,23 @@ export class RequestCommand extends React.Component {
                   </div>
                 )
               } else if (status === 'success') {
+                const dismiss = () =>
+                  link.send('tray:dismissRequest', { account: req.account, handlerId: req.handlerId })
                 return (
-                  <div key={status} className='requestNoticeInner requestNoticeSuccess'>
+                  <div
+                    key={status}
+                    className='requestNoticeInner requestNoticeSuccess'
+                    role='button'
+                    tabIndex={0}
+                    aria-label={`${notice}. Dismiss`}
+                    onClick={dismiss}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault()
+                        dismiss()
+                      }
+                    }}
+                  >
                     <div className='requestNoticeInnerSymbol'>
                       <Icon name='check' size={40} />
                     </div>

@@ -552,7 +552,7 @@ export class Footer extends React.Component {
             <RequestCommand
               key={req.handlerId}
               req={req}
-              signingDelay={isHardwareSigner(account.lastSignerType) ? 0 : 1500}
+              signingDelay={isHardwareSigner(account.lastSignerType) ? 0 : 100}
             />
           )
         } else if (req.type === 'walletCalls' && crumb.data.step === 'confirm') {
@@ -1001,7 +1001,7 @@ export class Footer extends React.Component {
             <RequestCommand
               key={req.handlerId}
               req={req}
-              signingDelay={isHardwareSigner(account.lastSignerType) ? 0 : 1500}
+              signingDelay={isHardwareSigner(account.lastSignerType) ? 0 : 100}
             />
           )
         } else if (req.type === 'addChain') {

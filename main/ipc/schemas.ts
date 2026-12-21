@@ -809,6 +809,7 @@ const eventSchemas: Record<string, z.ZodType> = {
   'tray:clearRequests': z.tuple([AddressSchema]),
   'tray:clipboardData': z.tuple([BoundedStringSchema]),
   'tray:copyTxHash': z.tuple([HashSchema]),
+  'tray:dismissRequest': z.tuple([AccountRequestReferenceSchema]),
   'tray:dismissUpdate': z.tuple([z.string().min(1).max(128), z.boolean()]),
   'tray:giveAccess': z.tuple([AccessReferenceSchema, z.boolean(), z.boolean().optional()]),
   'tray:installAvailableUpdate': noArgs,

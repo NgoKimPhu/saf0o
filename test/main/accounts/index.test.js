@@ -2219,6 +2219,47 @@ describe('account-bound request transitions', () => {
     })
   })
 
+  it.each([
+    ['alone', false, 1000],
+    ['with another signature waiting', true, 500]
+  ])('clears a successful signature %s after its short dwell', (_label, queued, dwell) => {
+    jest.useFakeTimers()
+    try {
+      const targetAccount = Accounts.accounts[account2.address]
+      const signed = targetRequest(`signed-dwell-${dwell}`, 'sign')
+      targetAccount.addRequest(signed)
+      if (queued) targetAccount.addRequest(targetRequest(`waiting-${dwell}`, 'sign'))
+      Accounts.setRequestPending(signed)
+      expect(Accounts.setRequestSuccess(signed.handlerId, account2.address)).toBe(true)
+
+      // WHY: a burst of dapp signatures should not stall on each "Successful" notice
+      jest.advanceTimersByTime(dwell - 1)
+      expect(targetAccount.requests[signed.handlerId]).toBe(signed)
+      jest.advanceTimersByTime(1)
+      expect(targetAccount.requests[signed.handlerId]).toBeUndefined()
+      targetAccount.clearRequests()
+    } finally {
+      jest.useRealTimers()
+    }
+  })
+
+  it('dismisses a successful signature on demand but never one still awaiting a decision', () => {
+    const targetAccount = Accounts.accounts[account2.address]
+    const signed = targetRequest('signed-dismiss', 'sign')
+    const waiting = targetRequest('waiting-dismiss', 'sign')
+    targetAccount.addRequest(signed)
+    targetAccount.addRequest(waiting)
+    Accounts.setRequestPending(signed)
+
+    expect(Accounts.dismissSuccessfulRequest(account2.address, signed.handlerId)).toBe(false)
+    Accounts.setRequestSuccess(signed.handlerId, account2.address)
+    expect(Accounts.dismissSuccessfulRequest(account2.address, waiting.handlerId)).toBe(false)
+    expect(Accounts.dismissSuccessfulRequest(account2.address, signed.handlerId)).toBe(true)
+    expect(targetAccount.requests[signed.handlerId]).toBeUndefined()
+    expect(targetAccount.requests[waiting.handlerId]).toBe(waiting)
+    targetAccount.clearRequests()
+  })
+
   it('does not cancel or revive a request after signing', () => {
     const targetAccount = Accounts.accounts[account2.address]
     const explicit = targetRequest('signed-is-not-cancelable')

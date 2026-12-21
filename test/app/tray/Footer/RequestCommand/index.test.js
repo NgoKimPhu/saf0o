@@ -832,3 +832,17 @@ it('allows retry after a missing compatibility reply and ignores its late respon
   expect(link.rpc.mock.calls.map(([method]) => method)).toEqual(['signerCompatibility'])
   view.unmount()
 })
+
+it('skips the success dwell when the user clicks the notice', async () => {
+  const req = { ...request, type: 'sign', notice: 'Successful', status: 'success' }
+  const command = new RequestCommand({ req, signingDelay: 100 })
+  command.store = commandStore()
+  const view = renderCommandResult(command, 'renderSignDataCommand')
+
+  // WHY: the next queued signature should not wait for the dwell timer when the user is ready
+  await view.user.click(screen.getByRole('button', { name: 'Successful. Dismiss' }))
+  expect(link.send).toHaveBeenCalledWith('tray:dismissRequest', {
+    account: req.account,
+    handlerId: req.handlerId
+  })
+})

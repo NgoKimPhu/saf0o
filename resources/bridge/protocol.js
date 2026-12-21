@@ -23,6 +23,7 @@ export const requestEventChannels = new Set([
   'tray:clearRequests',
   'tray:clipboardData',
   'tray:copyTxHash',
+  'tray:dismissRequest',
   'tray:dismissUpdate',
   'tray:giveAccess',
   'tray:installAvailableUpdate',

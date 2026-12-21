@@ -20,7 +20,12 @@ import {
   isSignerReady,
   isWatchOnlyAccountType
 } from '../../resources/domain/signer'
-import { isCancelableRequest, isSignatureRequest, isTransactionRequest } from '../../resources/domain/request'
+import {
+  isCancelableRequest,
+  isSignatureRequest,
+  isSigningRequest,
+  isTransactionRequest
+} from '../../resources/domain/request'
 
 import {
   AccountRequest,
@@ -249,6 +254,8 @@ type PendingNonceAdjustment = {
   adjustments: Array<-1 | 1>
 }
 
+const SUCCESS_DWELL_MS = 1000
+const SUCCESS_DWELL_QUEUED_MS = 500
 const CONFIRMED_TRANSACTION_REVIEW_DWELL_MS = 4000
 const CONFIRMED_DEPLOYMENT_REVIEW_DWELL_MS = 30_000
 const CONFIRMED_TRANSACTION_RETENTION_MS = 60_000
@@ -3447,10 +3454,19 @@ export class Accounts extends EventEmitter {
       if (currentAccount.requests[handlerId].type === 'transaction') {
         currentAccount.requests[handlerId].mode = RequestMode.Monitor
       } else {
-        setTimeout(
-          () => this.accounts[currentAccount.address] && this.removeRequest(currentAccount, handlerId),
-          3300
+        // Shorter when another signing request waits, so a burst of dapp requests moves quickly.
+        const signingQueued = Object.values(currentAccount.requests).some(
+          (request) =>
+            request.handlerId !== handlerId &&
+            isSigningRequest(request) &&
+            !request.status &&
+            request.mode !== RequestMode.Monitor
         )
+        const removalTimer = setTimeout(
+          () => this.dismissSuccessfulRequest(currentAccount.address, handlerId),
+          signingQueued ? SUCCESS_DWELL_QUEUED_MS : SUCCESS_DWELL_MS
+        )
+        removalTimer.unref?.()
       }
 
       currentAccount.update()
@@ -3461,6 +3477,14 @@ export class Accounts extends EventEmitter {
     }
 
     return false
+  }
+
+  dismissSuccessfulRequest(accountId: string, handlerId: string) {
+    const account = this.accounts[accountId.toLowerCase()]
+    const request = account?.requests[handlerId]
+    if (!account || request?.status !== RequestStatus.Success || request.type === 'transaction') return false
+    this.removeRequest(account, handlerId)
+    return true
   }
 
   clearRequests(address: string) {
