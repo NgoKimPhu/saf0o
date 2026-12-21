@@ -607,6 +607,42 @@ describe('#addRequest', () => {
     now.mockRestore()
   })
 
+  it('lets a signing request take review ahead of a pending account access request', () => {
+    store.mockImplementation((...path) => {
+      const key = path.join('.')
+      if (key === 'selected.current') return accountState.address
+      if (key === 'windows.panel.nav') return []
+    })
+    const access = {
+      handlerId: 'other-dapp',
+      type: 'access',
+      account: accountState.address,
+      origin: 'other-dapp',
+      payload: { id: 1, jsonrpc: '2.0', method: 'eth_requestAccounts', params: [] }
+    }
+    const signature = (handlerId) => ({
+      handlerId,
+      type: 'sign',
+      account: accountState.address,
+      origin: 'connected-dapp',
+      payload: { id: 2, jsonrpc: '2.0', method: 'personal_sign', params: [] }
+    })
+
+    account.addRequest(access)
+    expect(account.summary().activeRequestId).toBe('other-dapp')
+    account.addRequest(signature('sign-1'))
+    account.addRequest(signature('sign-2'))
+
+    // WHY: an unanswered access prompt from one dapp must not stall signatures another dapp is waiting on
+    expect(account.summary().activeRequestId).toBe('sign-1')
+    expect(store.navClearReq).toHaveBeenCalledWith(accountState.address.toLowerCase(), 'other-dapp', true)
+    account.clearRequest('sign-1')
+    expect(account.summary().activeRequestId).toBe('sign-2')
+    account.clearRequest('sign-2')
+    expect(account.summary().activeRequestId).toBe('other-dapp')
+    account.clearRequest('other-dapp')
+  })
+
   it('dismisses only notifications owned by the cleared request', () => {
     const owner = (handlerId) => `request:${accountState.address.toLowerCase()}:${handlerId}`
     let notificationView = {

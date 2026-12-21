@@ -2026,12 +2026,21 @@ class FrameAccount {
       throw new Error('Requesting client disconnected')
     }
 
-    const hadActiveReview = Boolean(this.activeReviewHandlerId && this.requests[this.activeReviewHandlerId])
+    const activeReview = this.activeReviewHandlerId ? this.requests[this.activeReviewHandlerId] : undefined
+    // Access requests must not hold signing requests behind them. They move to the back of the queue.
+    const yieldAccess = req.type !== 'access'
+    const activeAccessYields = yieldAccess && activeReview?.type === 'access' && !activeReview.status
+    const hadActiveReview = Boolean(activeReview) && !activeAccessYields
 
     req.mode = RequestMode.Normal
     req.created = Date.now()
     req.activityId = req.activityId || randomUUID()
     req.queueIndex = this.nextRequestQueueIndex++
+    if (yieldAccess) {
+      Object.values(this.requests).forEach((queued) => {
+        if (queued.type === 'access' && !queued.status) queued.queueIndex = this.nextRequestQueueIndex++
+      })
+    }
     req.responsePending = true
     req.res = res
     this.requests[req.handlerId] = req
@@ -2065,6 +2074,10 @@ class FrameAccount {
     if (req.type === 'signTypedData' || req.type === 'signErc20Permit') this.syncPermitReputation(req)
 
     this.revealDetails(req)
+    if (activeAccessYields && activeReview) {
+      this.activeReviewHandlerId = undefined
+      requireStoreAction('navClearReq')(this.id, activeReview.handlerId, true)
+    }
     if (hadActiveReview && this.orderedRequests().length > 1) {
       this.presentRequestInboxForConcurrentReview()
     } else {

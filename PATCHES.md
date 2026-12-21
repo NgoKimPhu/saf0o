@@ -739,3 +739,14 @@ Files: `scripts/package-runtime-smoke-bundled.cjs` (new), `scripts/package-verif
 Guarded by `test/scripts/package-verification.test.mjs` and `test/scripts/pnpm-lock.test.mjs`.
 
 Upstream-PR candidate: no.
+
+## saf0o: access requests yield to signing requests
+
+The review queue is FIFO and only its head is clickable. An unanswered access request, for example one raised after an
+account switch by `requestAccessAfterAccountSwitch`, blocked every signing request queued behind it. `Account.addRequest`
+now moves pending access requests to the back of the queue when any other request arrives. It also releases an active
+access review, so the new request takes review at once. The access request returns once the queue drains.
+
+Files: `main/accounts/Account/index.ts`. Guarded by `test/main/accounts/Account/index.test.js`.
+
+Upstream-PR candidate: yes.
