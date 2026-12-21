@@ -759,7 +759,7 @@ it('applies a valid wallet-call draft through the bounded IPC action', async () 
 })
 
 it.each([
-  ['access', 'Allow access', ['tray:giveAccess', expect.anything(), true]],
+  ['access', 'Allow access', ['tray:giveAccess', expect.anything(), true], 3],
   [
     'addChain',
     'Review network',
@@ -772,9 +772,10 @@ it.each([
           requestReference: expect.objectContaining({ handlerId: 'native-footer-action' })
         })
       })
-    ]
+    ],
+    2
   ]
-])('routes the native %s review action without changing its payload', async (type, label, expected) => {
+])('routes the native %s review action without changing its payload', async (type, label, expected, tabs) => {
   const req = {
     type,
     handlerId: 'native-footer-action',
@@ -783,15 +784,14 @@ it.each([
   }
   const { user } = renderRequestFooter(req)
 
-  await user.keyboard('{Tab}')
-  await user.keyboard('{Tab}')
+  for (let i = 0; i < tabs; i++) await user.keyboard('{Tab}')
   expect(document.activeElement).toBe(screen.getByRole('button', { name: label }))
   await user.keyboard('{Enter}')
 
   expect(link.send).toHaveBeenCalledWith(...expected)
 })
 
-it('sends the remember flag only when the access decline box is checked', async () => {
+it('remembers an access decline only through Never', async () => {
   const req = {
     type: 'access',
     handlerId: 'remember-footer-action',
@@ -799,12 +799,13 @@ it('sends the remember flag only when the access decline box is checked', async 
   }
   const { user } = renderRequestFooter(req)
 
+  // WHY: plain Decline lets the dapp ask again; Never blocks it for this account
   await user.click(screen.getByRole('button', { name: 'Decline' }))
-  expect(link.send).toHaveBeenLastCalledWith('tray:giveAccess', req, false, false)
+  expect(link.send).toHaveBeenLastCalledWith('tray:giveAccess', req, false)
 
-  await user.click(screen.getByRole('checkbox', { name: 'Remember my decision for this account' }))
-  await user.click(screen.getByRole('button', { name: 'Decline' }))
+  await user.click(screen.getByRole('button', { name: 'Never allow access for this account' }))
   expect(link.send).toHaveBeenLastCalledWith('tray:giveAccess', req, false, true)
+  expect(screen.queryByRole('checkbox')).toBeNull()
 })
 
 it('routes network consent approval through the stored request lifecycle', async () => {

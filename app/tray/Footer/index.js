@@ -186,13 +186,15 @@ export class Footer extends React.Component {
     contextDetail,
     contextIcon,
     contextTitle,
-    declineOption,
     onApprove,
-    onDecline
+    onDecline,
+    onNever
   }) {
     return (
       <div
-        className={`requestApprove requestApproveLightweight${compactActions ? ' requestApproveCompact' : ''}`}
+        className={`requestApprove requestApproveLightweight${compactActions ? ' requestApproveCompact' : ''}${
+          onNever ? ' requestApproveThreeActions' : ''
+        }`}
       >
         <div className='requestActionContext'>
           <span className='requestActionContextIcon'>
@@ -204,6 +206,21 @@ export class Footer extends React.Component {
           </span>
         </div>
         <div className='requestActionButtons'>
+          {onNever ? (
+            <button
+              type='button'
+              className='requestDecline requestNever'
+              aria-label='Never allow access for this account'
+              disabled={!this.state.allowInput}
+              onClick={() => {
+                if (this.state.allowInput) onNever()
+              }}
+            >
+              <span className='requestDeclineButton _txButton _txButtonBad'>
+                <span>Never</span>
+              </span>
+            </button>
+          ) : null}
           <button
             type='button'
             className='requestDecline'
@@ -229,7 +246,6 @@ export class Footer extends React.Component {
             </span>
           </button>
         </div>
-        {declineOption}
       </div>
     )
   }
@@ -976,21 +992,9 @@ export class Footer extends React.Component {
             contextDetail: 'Only this account',
             contextIcon: 'accounts',
             contextTitle: 'Account access',
-            declineOption: (
-              <label className='requestRememberDecline'>
-                <input
-                  type='checkbox'
-                  checked={this.state.rememberDeclineFor === req.handlerId}
-                  onChange={(e) =>
-                    this.setState({ rememberDeclineFor: e.target.checked ? req.handlerId : undefined })
-                  }
-                />
-                <span>Remember my decision for this account</span>
-              </label>
-            ),
             onApprove: () => link.send('tray:giveAccess', req, true),
-            onDecline: () =>
-              link.send('tray:giveAccess', req, false, this.state.rememberDeclineFor === req.handlerId)
+            onDecline: () => link.send('tray:giveAccess', req, false),
+            onNever: () => link.send('tray:giveAccess', req, false, true)
           })
         } else if (isSignatureRequest(req) && crumb.data.step === 'confirm') {
           return (

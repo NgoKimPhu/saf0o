@@ -750,3 +750,14 @@ access review, so the new request takes review at once. The access request retur
 Files: `main/accounts/Account/index.ts`. Guarded by `test/main/accounts/Account/index.test.js`.
 
 Upstream-PR candidate: yes.
+
+## saf0o: Never button for account access
+
+The access footer had a "Remember my decision for this account" checkbox under Decline. It is now a "Never" button on the
+same row as Decline and Allow access. Never sends `tray:giveAccess(req, false, true)`, which blocks the origin for the
+account. Decline no longer sends the remember flag.
+
+Files: `app/tray/Footer/index.js`, `app/tray/Account/Requests/style/saf0o-signing.styl`. Guarded by
+`test/app/tray/Footer/index.test.js`.
+
+Upstream-PR candidate: no.
