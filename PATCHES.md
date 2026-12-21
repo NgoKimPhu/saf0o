@@ -776,3 +776,13 @@ Files: `app/tray/Footer/index.js`, `app/tray/Footer/RequestCommand/index.js`, `a
 `test/app/tray/Footer/RequestCommand/index.test.js`.
 
 Upstream-PR candidate: yes.
+
+## saf0o: list hot signers with no enabled account
+
+The Signing accounts card built its rows from `main.accounts` only. A ring or seed signer whose addresses were all
+turned off had no row. Importing its key again failed with "This account already exists", so the key was unreachable.
+Such signers now get a row that opens their signer panel, where addresses are turned on.
+
+Files: `app/dash/Accounts/index.js`. Guarded by `test/app/dash/Accounts/index.test.js`.
+
+Upstream-PR candidate: yes.

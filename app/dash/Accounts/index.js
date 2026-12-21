@@ -443,9 +443,43 @@ export class Dash extends React.Component {
     )
   }
 
+  // A hot signer whose addresses are all turned off has no account row, but importing its key again fails as a
+  // duplicate. List it so its signer panel, where addresses are turned on, stays reachable.
+  renderUnusedSignerRow = (signer) => {
+    const count = signer.addresses.length
+    const address = getAddress(signer.addresses[0])
+    const detail = `${count === 1 ? compactAccountAddress(address) : `${count} addresses`} · no account enabled`
+    return (
+      <button
+        type='button'
+        className='dashAccountSigner'
+        key={`signer:${signer.id}`}
+        aria-label={`Open ${signer.name || 'hot signer'} ${count === 1 ? address : `${count} addresses`}`}
+        title={count === 1 ? address : undefined}
+        onClick={() => link.send('tray:action', 'navDash', signerPanelCrumb(signer))}
+      >
+        <span className='dashAccountSignerIcon'>
+          <AccountTypeMark type={signer.type} size={20} />
+        </span>
+        <span className='dashAccountSignerIdentity'>
+          <strong>{signer.name || 'Hot signer'}</strong>
+          <span>{detail}</span>
+        </span>
+        <span className='dashAccountSignerRole'>local</span>
+        <Icon name='next' size={14} />
+      </button>
+    )
+  }
+
   render() {
     const signers = this.store('main.signers') || {}
     const accounts = this.store('main.accounts') || {}
+    const unusedHotSigners = Object.values(signers).filter(
+      (signer) =>
+        ['ring', 'seed'].includes(signer?.type) &&
+        signer.addresses?.length &&
+        !signer.addresses.some((address) => accounts[address.toLowerCase()])
+    )
     const allAccounts = Object.keys(accounts)
       .map((id) => ({ id, ...accounts[id] }))
       .sort(byCreation)
@@ -467,9 +501,10 @@ export class Dash extends React.Component {
             <div className='dashAccountsCardHeader'>
               <h2 id='dash-signers-title'>Signing accounts</h2>
             </div>
-            {signingAccounts.length ? (
+            {signingAccounts.length || unusedHotSigners.length ? (
               <div className='dashAccountSignerLedger'>
                 {signingAccounts.map((account) => this.renderAccountRow(account, signers))}
+                {unusedHotSigners.map(this.renderUnusedSignerRow)}
               </div>
             ) : (
               <p className='dashAccountsEmptyCopy'>No signing accounts yet.</p>

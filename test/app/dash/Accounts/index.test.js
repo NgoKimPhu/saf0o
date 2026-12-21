@@ -266,3 +266,37 @@ it('opens the password form for a locked software signer after selecting its acc
   })
   expect(link.send).not.toHaveBeenCalledWith('dash:reloadSigner', expect.anything())
 })
+
+it('lists a hot signer with no enabled accounts so its key is not lost behind a duplicate-import error', () => {
+  const orphan = '0x99241766a3390815b30e8c83f68d707c65339699'
+  class UnusedSignerHarness extends Dash {
+    store(...path) {
+      const key = path.join('.')
+      if (key === 'main.signers') {
+        return {
+          unused: { id: 'unused', name: 'Hot Signer', type: 'ring', status: 'locked', addresses: [orphan] },
+          used: { id: 'used', name: 'Used', type: 'ring', status: 'locked', addresses: [account] },
+          ledger: { id: 'ledger', name: 'Ledger', type: 'ledger', status: 'ok', addresses: [hardwareAccount] }
+        }
+      }
+      if (key === 'main.accounts') {
+        return { [account]: { address: account, name: 'Personal', lastSignerType: 'ring' } }
+      }
+      if (key === 'main.networks') return { ethereum: {} }
+      if (key === 'main.origins') return {}
+    }
+  }
+  render(<UnusedSignerHarness data={{}} />)
+
+  // WHY: importing this key again fails as "already exists", so this row is the only way back to the signer
+  const row = screen.getByRole('button', { name: `Open Hot Signer ${getAddress(orphan)}` })
+  expect(row.textContent).toContain('no account enabled')
+  expect(screen.queryByRole('button', { name: /^Open Used/ })).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Open Ledger/ })).toBeNull()
+
+  fireEvent.click(row)
+  expect(link.send).toHaveBeenCalledWith('tray:action', 'navDash', {
+    view: 'expandedSigner',
+    data: { signer: 'unused' }
+  })
+})
