@@ -368,10 +368,16 @@ const accountAccessReviewScenarios = () =>
     logicalWidth: 620,
     logicalHeight,
     ready: '.requestApproveCompact .requestSign:not(:disabled)',
-    requiredControls: ['Decline', 'Allow access'],
+    requiredControls: ['Never', 'Decline', 'Allow access'],
     requiredText: ['Only this account'],
     layoutExpectations: [
-      { kind: 'size', selector: '.requestApproveCompact .requestDecline', width: 104, height: 44 },
+      { kind: 'size', selector: '.requestApproveCompact .requestNever', width: 88, height: 44 },
+      {
+        kind: 'size',
+        selector: '.requestApproveCompact .requestDecline:not(.requestNever)',
+        width: 104,
+        height: 44
+      },
       { kind: 'size', selector: '.requestApproveCompact .requestSign', width: 128, height: 44 },
       {
         kind: 'computed-style',
