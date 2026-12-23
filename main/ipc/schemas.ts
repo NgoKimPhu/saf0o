@@ -36,6 +36,7 @@ import {
   validateContractVerificationJobLedger
 } from '../../resources/domain/contractVerification'
 import { MINIMUM_PASSWORD_LENGTH } from '../../resources/domain/password'
+import { HOT_SIGNER_AUTO_LOCK } from '../../resources/domain/signer'
 
 const MAX_TEXT = 4096
 const MAX_URL = 8192
@@ -711,6 +712,7 @@ const actionSchemas = {
   removeDappGuardrail: z.tuple([RemoveDappGuardrailRequestSchema]),
   saveDappGuardrail: z.tuple([SaveDappGuardrailRequestSchema]),
   setAccountCloseLock: z.tuple([z.boolean()]),
+  setHotSignerAutoLock: z.tuple([z.literal(HOT_SIGNER_AUTO_LOCK)]),
   setAccountFilter: z.tuple([z.string().max(256)]),
   setAutohide: z.tuple([z.boolean()]),
   setMetasleuthLabels: z.tuple([z.boolean()]),

@@ -385,7 +385,8 @@ it('routes every settings dropdown to its matching store action', () => {
     ['Lattice derivation', 'live', ['tray:action', 'setLatticeDerivation', 'live']],
     ['Lattice accounts', 20, ['tray:action', 'setLatticeAccountLimit', 20]],
     ['Lattice relay', 'custom', ['tray:action', 'setLatticeEndpointMode', 'custom']],
-    ['Lock hot signers when', true, ['tray:action', 'setAccountCloseLock', true]]
+    ['Lock hot signers when', true, ['tray:action', 'setAccountCloseLock', true]],
+    ['Auto-lock hot signers', 'never', ['tray:action', 'setHotSignerAutoLock', 'never']]
   ]
 
   selections.forEach(([name, value, expected]) => {

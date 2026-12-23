@@ -1517,6 +1517,7 @@ const fixtureFor = (scenario) => {
     }
     Object.assign(state.main, {
       accountCloseLock: false,
+      hotSignerAutoLock: 'system',
       autohide: false,
       extensionCredentials: {},
       instanceId: '11111111-1111-4111-8111-111111111111',

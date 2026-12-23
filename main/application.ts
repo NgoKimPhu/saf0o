@@ -53,7 +53,7 @@ import send, { revalidateNativeMaxBeforeSign } from './send'
 import addressBookFiles from './addressBook/files'
 import { installShutdownHandlers } from './lifecycle/shutdown'
 import { persistAddressBookEntry, persistCustomToken, resetApplicationProfile } from './applicationMutations'
-import { installSignerPowerLockHandlers } from './security/signerLockLifecycle'
+import { installSignerAutoLock } from './security/signerLockLifecycle'
 import {
   inspectEncryptedProfileBackupFile,
   stageInspectedProfileRestore,
@@ -111,7 +111,7 @@ let closing = false
 let walletCallEvidenceLifecycleReady = false
 let operationLifecycleReady = false
 let contractVerificationPollingReady = false
-let removeSignerPowerLockHandlers = () => {}
+let removeSignerAutoLock = () => {}
 let profileRestoreRelaunchTimer: ReturnType<typeof setTimeout> | undefined
 const PROFILE_INSPECTION_TOKEN_TTL_MS = 5 * 60 * 1000
 const profileInspectionTokens = new Map<
@@ -127,8 +127,10 @@ function startWalletCallEvidenceRuntime() {
     walletCallEvidenceLifecycleReady = true
     powerMonitor.on('suspend', () => walletCallEvidenceRuntime.stop())
     powerMonitor.on('resume', () => walletCallEvidenceRuntime.start())
-    removeSignerPowerLockHandlers = installSignerPowerLockHandlers(powerMonitor, (reason) =>
-      signers.lockHotSigners(reason)
+    removeSignerAutoLock = installSignerAutoLock(
+      powerMonitor,
+      () => store('main.hotSignerAutoLock'),
+      (reason) => signers.lockHotSigners(reason)
     )
   }
   walletCallEvidenceRuntime.start()
@@ -875,7 +877,7 @@ installShutdownHandlers(
     await managedClipboard.dispose()
     profileInspectionTokens.clear()
     contractVerification.dispose()
-    removeSignerPowerLockHandlers()
+    removeSignerAutoLock()
     accounts.close()
     walletCallBatchLedger.failAbandonedAdmissions()
     await signers.close()

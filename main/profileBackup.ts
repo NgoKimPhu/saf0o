@@ -464,6 +464,7 @@ const recoveryMainState = (value: unknown) => {
       'autohide',
       'transactionNotifications',
       'accountCloseLock',
+      'hotSignerAutoLock',
       'hardwareDerivation',
       'menubarGasPrice',
       'lattice',

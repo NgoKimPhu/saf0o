@@ -20,6 +20,7 @@ import { NativePeerCredentialsSchema } from './peerCredential'
 import { PermissionSchema } from './permission'
 import { ShortcutSchema } from './shortcuts'
 import { WalletCallBatchesSchema } from './walletCallBatch'
+import { HOT_SIGNER_AUTO_LOCK } from '../../../../resources/domain/signer'
 import { SIGNER_ID_PATTERN } from '../../../../resources/domain/signerId'
 import { pruneObservedTokenApprovals } from '../../../../resources/domain/tokenApprovals'
 
@@ -91,6 +92,10 @@ const PreferencesSchema = {
     .boolean()
     .default(false)
     .describe("Lock an account when it's closed instead of when Saf0o restarts"),
+  hotSignerAutoLock: z
+    .literal(HOT_SIGNER_AUTO_LOCK)
+    .default('system')
+    .describe('When hot signers lock on their own: with the system, after idle minutes, or never'),
   showLocalNameWithENS: z.boolean(),
   menubarGasPrice: z.boolean().default(false).describe('Show gas price in menu bar'),
   hardwareDerivation: z.string()

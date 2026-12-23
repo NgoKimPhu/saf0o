@@ -13,6 +13,10 @@ export const WatchOnlyType = 'address' as const
 export const WATCH_ONLY_SIGNING_ERROR = 'Watch-only accounts cannot sign'
 export type AccountSignerType = Type | typeof WatchOnlyType
 
+// 'system': screen lock and sleep. A number: also after that many idle minutes. 'never': only on quit or by hand.
+export const HOT_SIGNER_AUTO_LOCK = ['system', 5, 15, 60, 240, 'never'] as const
+export type HotSignerAutoLock = (typeof HOT_SIGNER_AUTO_LOCK)[number]
+
 export type SignerStatusPhase = 'ready' | 'locked' | 'busy' | 'input' | 'disconnected' | 'error' | 'unknown'
 
 export type SignerInput = 'pin' | 'passphrase' | 'pairingCode'

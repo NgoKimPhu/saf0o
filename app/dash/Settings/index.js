@@ -879,6 +879,29 @@ export class Settings extends Component {
               </div>
               <div className='signerPermissionDetails'>Choose when Saf0o relocks hot signers.</div>
             </div>
+            <div className='signerPermission localSetting' style={{ zIndex: 198 }}>
+              <div className='signerPermissionControls'>
+                <div className='signerPermissionSetting'>Auto-lock hot signers</div>
+                <Dropdown
+                  label='Auto-lock hot signers'
+                  syncValue={this.store('main.hotSignerAutoLock') ?? 'system'}
+                  onChange={(value) => link.send('tray:action', 'setHotSignerAutoLock', value)}
+                  options={[
+                    { text: 'Screen lock', value: 'system' },
+                    { text: '5 min idle', value: 5 },
+                    { text: '15 min idle', value: 15 },
+                    { text: '1 hour idle', value: 60 },
+                    { text: '4 hours idle', value: 240 },
+                    { text: 'Never', value: 'never' }
+                  ]}
+                />
+              </div>
+              <div className='signerPermissionDetails'>
+                {this.store('main.hotSignerAutoLock') === 'never'
+                  ? 'Hot signers stay unlocked through screen lock and sleep.'
+                  : 'Hot signers also lock when the computer locks or sleeps. Idle time counts the whole computer.'}
+              </div>
+            </div>
           </section>
 
           <section

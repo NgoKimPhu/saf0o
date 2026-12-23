@@ -197,6 +197,7 @@ const mainState = {
   transactionNotifications: main('transactionNotifications', true),
   rememberRecentRecipients: main('rememberRecentRecipients', false),
   accountCloseLock: main('accountCloseLock', false),
+  hotSignerAutoLock: main('hotSignerAutoLock', 'system'),
   hardwareDerivation: main('hardwareDerivation', 'mainnet'),
   menubarGasPrice: main('menubarGasPrice', false),
   lattice: pendingRemovalState.lattice,

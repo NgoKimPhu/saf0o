@@ -271,6 +271,9 @@ module.exports = {
   setAccountCloseLock: (u, value) => {
     u('main.accountCloseLock', () => Boolean(value))
   },
+  setHotSignerAutoLock: (u, value) => {
+    u('main.hotSignerAutoLock', () => value)
+  },
   syncPath: (u, path, value) => {
     if (!path || path === '*' || path.startsWith('main')) return // Don't allow updates to main state
     u(path, () => value)
