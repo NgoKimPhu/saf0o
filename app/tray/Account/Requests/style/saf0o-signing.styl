@@ -1272,9 +1272,6 @@
     overflow visible
     transform translateX(1px)
 
-.txLifecycle-success .txLifecycleMark
-  color var(--saf0o-success)
-
 .txLifecycle-failure .txLifecycleMark
   color var(--saf0o-danger)
 
@@ -1379,16 +1376,6 @@
     color var(--saf0o-text-inverse)
     border-color var(--saf0o-accent-primary)
     background var(--saf0o-accent-primary)
-
-.txLifecycle-success
-  .txLifecycleStep-complete::before,
-  .txLifecycleStep-current::before
-    background var(--saf0o-success)
-
-  .txLifecycleStep-complete .txLifecycleStepMarker,
-  .txLifecycleStep-current .txLifecycleStepMarker
-    border-color var(--saf0o-success)
-    background var(--saf0o-success)
 
 .txLifecycle-failure .txLifecycleStep-current .txLifecycleStepMarker
   border-color var(--saf0o-danger)
@@ -1572,6 +1559,7 @@
   font-family var(--saf0o-font-ui)
   font-size var(--saf0o-type-caption)
   font-weight 620
+  white-space nowrap
 
   &:hover
     color var(--saf0o-text-primary)
@@ -1627,24 +1615,31 @@
   // submit to confirmed. The steps keep one width, as the action buttons beside them change per state.
   .requestNoticeTransactionStatus
     height auto
-    min-height 126px
+    min-height 140px
     align-items flex-start
 
+    // The 18px side inset lines the shelf up with the review above it.
     .requestNoticeInner
       grid-template-rows none
-      padding var(--saf0o-space-3) var(--saf0o-space-5)
+      row-gap var(--saf0o-space-4)
+      padding var(--saf0o-space-5) calc(var(--saf0o-space-5) + var(--saf0o-space-4))
 
   .txLifecycle
     grid-template-columns 1fr
     gap var(--saf0o-space-3)
 
   .txLifecycleSteps
-    width 140px
+    width 120px
+    grid-template-columns repeat(3, 24px)
+    justify-content space-between
+
+  .txLifecycleStep::before
+    left -36px
 
   // Label and value columns are shared by every row, so all values start at one x.
   .txLifecycleFacts
     grid-template-columns max-content minmax(0, 1fr) max-content minmax(0, 1fr)
-    column-gap var(--saf0o-space-2)
+    gap 2px var(--saf0o-space-4)
 
     > div
       display contents

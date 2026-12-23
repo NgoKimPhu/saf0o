@@ -4777,7 +4777,7 @@ const scenarioMatrix = ({ includeReview = false } = {}) => {
         'transaction-confirmed',
         'transaction-submitted'
       ].includes(scenario.state)
-        ? 126
+        ? 140
         : scenario.state === 'wallet-calls-adjustment'
           ? 132
           : shelfSelector === '.requestApproveRecoveryStatus'

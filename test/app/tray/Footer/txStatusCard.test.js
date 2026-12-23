@@ -24,7 +24,15 @@ it('does not pin a second fact to column 4 of the two-column narrow grid', () =>
 // The card is as tall as its fullest state (confirmed, two facts rows) and anchored to the top.
 // The steps keep one width because the action buttons beside them change per state.
 it('keeps one card height, top anchor and steps width across submit to confirmed', () => {
-  expect(narrowBlock).toMatch(/\.requestNoticeTransactionStatus \{[^}]*min-height: 126px;/)
+  expect(narrowBlock).toMatch(/\.requestNoticeTransactionStatus \{[^}]*min-height: 140px;/)
   expect(narrowBlock).toMatch(/\.requestNoticeTransactionStatus \{[^}]*align-items: flex-start;/)
-  expect(narrowBlock).toMatch(/\.txLifecycleSteps \{[^}]*width: 140px;/)
+  expect(narrowBlock).toMatch(/\.txLifecycleSteps \{[^}]*width: 120px;/)
+})
+
+// Success once switched the steps to the sage --saf0o-success, off the teal accent used everywhere else in the flow.
+it('keeps the accent colour when the transaction confirms', () => {
+  expect(view).not.toContain('.txLifecycle-success')
+  expect(view).toMatch(
+    /\.txLifecycleStep-current \.txLifecycleStepMarker \{[^}]*background: var\(--saf0o-accent-primary\);/
+  )
 })
