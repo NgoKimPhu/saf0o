@@ -48,6 +48,7 @@ const setup = ({
 } = {}) => {
   const queue = jest.fn(async (_transaction: unknown) => 'handler-1')
   const remember = jest.fn()
+  const setSigningKey = jest.fn()
   const confirm = jest.fn(async () => confirmed)
   const rpc = jest.fn(async (_chainId: number, method: string, params: unknown[]) => {
     if (method === 'eth_getCode') {
@@ -66,10 +67,13 @@ const setup = ({
     known: () => known,
     remember,
     canReview: () => true,
+    signable: (key) => key !== OTHER,
+    signingKey: () => undefined,
+    setSigningKey,
     confirm,
     queue
   })
-  return { keys, queue, remember, confirm, rpc }
+  return { keys, queue, remember, confirm, rpc, setSigningKey }
 }
 
 // A key added to an Ambire account can move every asset, so saf0o only writes one after the
@@ -94,6 +98,22 @@ describe('Ambire account keys', () => {
     })
     expect(AMBIRE_KEY_PRIVILEGE).toBe(`0x${'00'.repeat(31)}01`)
     expect(remember).toHaveBeenCalledWith(ACCOUNT, 1, KEY)
+  })
+
+  // A key that cannot sign or has no privilege would make every app transaction fail.
+  it('signs only with an active key that has a software signer here', async () => {
+    const active = setup({ known: [KEY] })
+    await active.keys.useForSigning(ACCOUNT, 1, KEY)
+    expect(active.setSigningKey).toHaveBeenCalledWith(ACCOUNT, 1, KEY)
+    await active.keys.useForSigning(ACCOUNT, 1, undefined)
+    expect(active.setSigningKey).toHaveBeenLastCalledWith(ACCOUNT, 1, undefined)
+
+    const removed = setup({ known: [KEY], privilege: ZERO })
+    await expect(removed.keys.useForSigning(ACCOUNT, 1, KEY)).rejects.toThrow('not active')
+    const foreign = setup({ known: [OTHER] })
+    await expect(foreign.keys.useForSigning(ACCOUNT, 1, OTHER)).rejects.toThrow('no software signer')
+    expect(removed.setSigningKey).not.toHaveBeenCalled()
+    expect(foreign.setSigningKey).not.toHaveBeenCalled()
   })
 
   it('removes a key by writing the zero privilege without a confirmation', async () => {
@@ -128,7 +148,9 @@ describe('Ambire account keys', () => {
       chainId: 1,
       supported: true,
       discovery: 'complete',
-      keys: [{ address: KEY, privilege: AMBIRE_KEY_PRIVILEGE, external: false }]
+      keys: [
+        { address: KEY, privilege: AMBIRE_KEY_PRIVILEGE, external: false, signable: true, signing: false }
+      ]
     })
     await expect(setup({ known: [KEY], delegate: OTHER }).keys.list(ACCOUNT, 1)).resolves.toMatchObject({
       supported: false,
@@ -175,7 +197,9 @@ describe('Ambire account keys', () => {
 
     await expect(keys.list(ACCOUNT, 1)).resolves.toMatchObject({
       discovery: 'complete',
-      keys: [{ address: OTHER, privilege: AMBIRE_KEY_PRIVILEGE, external: true }]
+      keys: [
+        { address: OTHER, privilege: AMBIRE_KEY_PRIVILEGE, external: true, signable: false, signing: false }
+      ]
     })
     await expect(keys.assertRevocable(ACCOUNT, 1)).rejects.toThrow('Clear the account keys before revoking')
   })
@@ -212,7 +236,7 @@ describe('Ambire account keys', () => {
 
     await expect(keys.list(ACCOUNT, 1)).resolves.toMatchObject({
       discovery: 'complete',
-      keys: [{ address: OTHER, external: true }]
+      keys: [{ address: OTHER, external: true, signable: false, signing: false }]
     })
     expect(ranges).toEqual([
       [2_501, 4_500],
@@ -279,7 +303,7 @@ describe('Ambire account keys', () => {
 
     await expect(keys.list(ACCOUNT, 1)).resolves.toMatchObject({
       discovery: 'incomplete',
-      keys: [{ address: OTHER, external: true }]
+      keys: [{ address: OTHER, external: true, signable: false, signing: false }]
     })
     await expect(keys.assertRevocable(ACCOUNT, 1)).rejects.toThrow('Clear the account keys before revoking')
     await keys.clear(ACCOUNT, 1)

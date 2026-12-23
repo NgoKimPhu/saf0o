@@ -51,7 +51,7 @@ const walletCallsSimulationWarning = (simulation) => {
 
 const canDecideWalletCalls = (req, actionRequestId, accountSignerType) =>
   req?.type === 'walletCalls' &&
-  !isWatchOnlyAccountType(accountSignerType) &&
+  (req.signingKey || !isWatchOnlyAccountType(accountSignerType)) &&
   req.handlerId !== actionRequestId &&
   req.status === undefined &&
   !req.locked &&
@@ -557,7 +557,7 @@ export class Footer extends React.Component {
           )
         } else if (req.type === 'walletCalls' && crumb.data.step === 'confirm') {
           const actionPending = this.state.walletCallsActionId === req.handlerId
-          const watchOnly = isWatchOnlyAccountType(account.lastSignerType)
+          const watchOnly = !req.signingKey && isWatchOnlyAccountType(account.lastSignerType)
           const simulationWarning = walletCallsSimulationWarning(req.simulation)
           const acknowledgement = this.state.walletCallsAcknowledgement
           const acknowledgementActive =
@@ -685,6 +685,8 @@ export class Footer extends React.Component {
             const symbol = nativeCurrency.symbol || 'native currency'
             const chainId = Number.parseInt(req.chainId, 16)
             const chainName = this.store('main.networks', 'ethereum', chainId, 'name') || `Chain ${chainId}`
+            // The signing key pays the network fee, so it is the address to fund.
+            const payer = req.signingKey || req.account
             const qrOpen = this.state.walletCallsFundingQrId === req.handlerId
             return (
               <div
@@ -701,7 +703,7 @@ export class Footer extends React.Component {
                       <strong>{funding ? 'More funds needed' : 'Funding check unavailable'}</strong>
                       <span>
                         {funding
-                          ? `Add ${symbol} on ${chainName}. Nothing signed or sent.`
+                          ? `Add ${symbol} on ${chainName}${req.signingKey ? ' to the Ambire signing key' : ''}. Nothing signed or sent.`
                           : `Saf0o could not verify this batch's funding on ${chainName}. ${req.recoverableError.message} Recheck when network data is available.`}
                       </span>
                     </div>
@@ -716,7 +718,7 @@ export class Footer extends React.Component {
                     ) : null}
                     {funding ? (
                       <span className='transactionFundingActions'>
-                        <button type='button' onClick={() => link.send('tray:clipboardData', req.account)}>
+                        <button type='button' onClick={() => link.send('tray:clipboardData', payer)}>
                           Copy address
                         </button>
                         <button
@@ -736,7 +738,7 @@ export class Footer extends React.Component {
                         id={`wallet-calls-funding-qr-${req.handlerId}`}
                         className='transactionFundingQr'
                         label={`QR code for funding account on ${chainName}`}
-                        value={`ethereum:${req.account}@${chainId}`}
+                        value={`ethereum:${payer}@${chainId}`}
                       />
                     ) : null}
                   </div>

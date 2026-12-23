@@ -146,6 +146,9 @@ const ambireKeys = new AmbireKeys({
   known: (account, chainId) => store('main.ambireKeys', account, String(chainId)) || [],
   remember: (account, chainId, key) => requireStoreAction('rememberAmbireKey')(account, chainId, key),
   confirm: confirmSensitiveAction,
+  signable: (key) => accounts.hasSoftwareSigner(key),
+  signingKey: (account, chainId) => store('main.ambireSigningKeys', account, String(chainId)),
+  setSigningKey: (account, chainId, key) => requireStoreAction('setAmbireSigningKey')(account, chainId, key),
   ...internalTransactions
 })
 
@@ -226,6 +229,12 @@ const rpc = {
   requestAmbireKeyChange(account, chainId, key, add, cb) {
     ambireKeys.change(account, chainId, key, add).then(
       (reference) => cb(null, reference),
+      (error) => cb(error)
+    )
+  },
+  setAmbireSigningKey(account, chainId, key, cb) {
+    ambireKeys.useForSigning(account, chainId, key ?? undefined).then(
+      () => cb(null, true),
       (error) => cb(error)
     )
   },

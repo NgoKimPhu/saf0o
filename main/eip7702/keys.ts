@@ -4,9 +4,9 @@ import { parseAccountCode } from '../../resources/domain/account/code'
 import { decodePrivilege, encodeExecuteBySender, encodePrivileges, encodeSetAddrPrivilege } from './ambire'
 import { matchesDelegateCode } from './delegates'
 
-// standardSigningOnlyPriv in ambire-common v2 src/interfaces/keystore.ts ("regular access" in
-// src/libs/humanizer/modules/Privileges/privileges.ts). AmbireAccount.isValidSignature accepts
-// unprotected signatures only for priv > 1, so 1 keeps a key shared with other accounts safer.
+// Full control: AmbireAccount `execute` and `executeBySender` accept any nonzero privilege. ambire-common calls 1
+// standardSigningOnlyPriv, but the only limit is in isValidSignature, which accepts unprotected signatures only
+// for priv > 1. So 1 keeps a key shared with other accounts safer.
 export const AMBIRE_KEY_PRIVILEGE = `0x${'0'.repeat(63)}1`
 
 // AmbireAccount `event LogPrivilegeChanged(address indexed addr, bytes32 priv)`. Under EIP-7702 the
@@ -33,6 +33,10 @@ type Dependencies = {
   known(account: string, chainId: number): string[]
   remember(account: string, chainId: number, key: string): void
   canReview(account: string): boolean
+  // A key saf0o can sign with: an account here with a Ring or Seed signer.
+  signable(key: string): boolean
+  signingKey(account: string, chainId: number): string | undefined
+  setSigningKey(account: string, chainId: number, key: string | undefined): void
   confirm(message: string, detail: string, confirmLabel: string): Promise<boolean>
   queue(transaction: AmbireKeyTransaction): Promise<string>
 }
@@ -106,11 +110,31 @@ export class AmbireKeys {
           { to: owner, data: encodePrivileges(address) },
           'latest'
         ])
-        return { address, privilege: decodePrivilege(String(result)), external: !stored.includes(address) }
+        return {
+          address,
+          privilege: decodePrivilege(String(result)),
+          external: !stored.includes(address),
+          signable: this.dependencies.signable(address),
+          signing: this.dependencies.signingKey(owner, chainId) === address
+        }
       })
     )
     const discovery = discovered.complete ? ('complete' as const) : ('incomplete' as const)
     return { account: owner, chainId, supported: true, discovery, keys }
+  }
+
+  // The key that signs app transactions for this account and chain. undefined returns to the account's own signer.
+  async useForSigning(account: string, chainId: number, key: string | undefined) {
+    const owner = account.toLowerCase()
+    const address = key?.toLowerCase()
+    if (address) {
+      if (!this.dependencies.signable(address)) throw new Error('Saf0o has no software signer for this key')
+      const { keys } = await this.list(owner, chainId)
+      if (!keys.some((entry) => entry.address === address && entry.privilege !== ZeroHash)) {
+        throw new Error('This key is not active on the account')
+      }
+    }
+    this.dependencies.setSigningKey(owner, chainId, address)
   }
 
   async change(account: string, chainId: number, key: string, add: boolean) {

@@ -61,6 +61,7 @@ import {
   batchDelegate,
   isAllowedBatchSender,
   walletCallsExecutionCalls,
+  walletCallsSender,
   walletCallsSimulationOverrides
 } from '../../provider/walletCallAtomic'
 import { prepareWalletCallBatch, type PreparedWalletCallBatch } from '../../provider/walletCallPreparation'
@@ -1562,7 +1563,7 @@ class FrameAccount {
     snapshot: WalletCallsPreparationSnapshot
   ) {
     if (
-      req.account !== snapshot.account ||
+      walletCallsSender(req) !== snapshot.account ||
       req.chainId !== snapshot.chainId ||
       JSON.stringify(req.adjustment) !== JSON.stringify(snapshot.adjustment)
     ) {
@@ -1598,7 +1599,7 @@ class FrameAccount {
     let snapshot: WalletCallsPreparationSnapshot
     try {
       snapshot = Object.freeze({
-        account: req.account,
+        account: walletCallsSender(req),
         chainId: req.chainId,
         calls: Object.freeze(snapshotWalletCalls(walletCallsExecutionCalls(req))),
         ...(req.adjustment
@@ -1691,7 +1692,7 @@ class FrameAccount {
     ) {
       throw new Error('Wallet-call request identity does not match account')
     }
-    if (isWatchOnlyAccountType(this.lastSignerType)) {
+    if (!walletCalls.signingKey && isWatchOnlyAccountType(this.lastSignerType)) {
       throw new Error(WATCH_ONLY_SIGNING_ERROR)
     }
     if (walletCalls.locked || walletCalls.status !== undefined) {
@@ -1734,7 +1735,8 @@ class FrameAccount {
       chainId: walletCalls.chainId,
       calls: walletCallsExecutionCalls(walletCalls),
       preparation: walletCalls.preparation,
-      ...(walletCalls.managedSweep ? { managedSweep: walletCalls.managedSweep } : {})
+      ...(walletCalls.managedSweep ? { managedSweep: walletCalls.managedSweep } : {}),
+      ...(walletCalls.signingKey ? { signingKey: walletCalls.signingKey } : {})
     })
     if (
       expectedEvidence &&
@@ -1751,8 +1753,13 @@ class FrameAccount {
     }
     walletCalls.locked = true
     walletCalls.status = RequestStatus.Pending
+    // A signing key is always a hot signer, so there is no device to look at.
     walletCalls.notice =
-      this.lastSignerType !== SignerType.Seed && this.lastSignerType !== SignerType.Ring ? 'See Signer' : ''
+      !walletCalls.signingKey &&
+      this.lastSignerType !== SignerType.Seed &&
+      this.lastSignerType !== SignerType.Ring
+        ? 'See Signer'
+        : ''
     try {
       this.update()
     } catch (error) {

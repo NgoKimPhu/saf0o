@@ -1338,6 +1338,125 @@ describe('#wallet-call provider boundary', () => {
     expect(provider.handlers).toEqual({})
   })
 
+  describe('with an added Ambire key chosen for signing', () => {
+    const key = '0x4444444444444444444444444444444444444444'
+    const to = '0x5555555555555555555555555555555555555555'
+    const word = (value) => `0x${value.toString(16).padStart(64, '0')}`
+    const sendTransaction = (respond, origin = originId, tx = {}) =>
+      provider.send(
+        {
+          id: 72,
+          jsonrpc: '2.0',
+          method: 'eth_sendTransaction',
+          _origin: origin,
+          params: [{ from: address, to, value: '0x5', data: '0x', chainId: '0x1', ...tx }]
+        },
+        respond
+      )
+    // This suite fakes timers, so flush the admission's promise chain directly.
+    const settle = async () => {
+      for (let i = 0; i < 50; i++) await Promise.resolve()
+    }
+    let privilege
+
+    beforeEach(() => {
+      privilege = word(1)
+      store.set('main.ambireSigningKeys', address, { 1: key })
+      accounts.hasSoftwareSigner = jest.fn((account) => account === key)
+      accounts.signAmbireKeyTransaction = jest.fn().mockResolvedValue('0xsigned')
+      provider.walletCallsAtomicStatus.mockResolvedValue('supported')
+      jest.spyOn(provider, 'walletCallsRpc').mockImplementation(async () => privilege)
+      jest.spyOn(provider, 'fillTransaction').mockImplementation(() => {})
+    })
+    afterEach(() => store.set('main.ambireSigningKeys', {}))
+
+    // An app that asked for a transaction must get its hash, never the internal batch id.
+    it('reviews an app transaction as the account and answers with the hash', async () => {
+      const respond = jest.fn()
+      executeWalletCallRuntime.mockResolvedValueOnce(['0xhash'])
+      sendTransaction(respond)
+      await settle()
+
+      expect(provider.fillTransaction).not.toHaveBeenCalled()
+      expect(accountRequests).toHaveLength(1)
+      expect(accountRequests[0]).toMatchObject({
+        type: 'walletCalls',
+        account: address,
+        atomic: 'delegated',
+        signingKey: key,
+        calls: [{ to, data: '0x', value: '0x5' }]
+      })
+
+      await provider.approveWalletCallsRequest(address, accountRequests[0].handlerId)
+      expect(respond.mock.calls).toEqual([[{ id: 72, jsonrpc: '2.0', result: '0xhash' }]])
+    })
+
+    it('signs as the key, and stops if the key lost its privilege after the review', async () => {
+      const respond = jest.fn()
+      jest.spyOn(provider, 'assertInnerCallsCodeStable').mockResolvedValue()
+      executeWalletCallRuntime.mockImplementationOnce(async (_input, { accounts: signing, ...runtime }) => {
+        await runtime.revalidateBeforeCall({}, 0)
+        const signed = await new Promise((resolve, reject) =>
+          signing.signTransactionForAccount(address, { from: key }, (error, raw) =>
+            error ? reject(error) : resolve(raw)
+          )
+        )
+        expect(signed).toBe('0xsigned')
+        privilege = word(0)
+        await runtime.revalidateBeforeCall({}, 0)
+        return ['0xhash']
+      })
+      sendTransaction(respond)
+      await settle()
+
+      await expect(provider.approveWalletCallsRequest(address, accountRequests[0].handlerId)).rejects.toThrow(
+        'signing key was removed'
+      )
+      expect(accounts.signAmbireKeyTransaction).toHaveBeenCalledWith(key, { from: key }, undefined)
+      expect(accounts.signTransactionForAccount).not.toHaveBeenCalled()
+      expect(respond).toHaveBeenCalledTimes(1)
+      expect(respond.mock.calls[0][0].error).toBeTruthy()
+    })
+
+    it.each([
+      ['the key has no privilege on chain', () => (privilege = word(0))],
+      ['the key signer is gone', () => accounts.hasSoftwareSigner.mockReturnValue(false)],
+      [
+        'the account is not delegated',
+        () => provider.walletCallsAtomicStatus.mockResolvedValue('unsupported')
+      ]
+    ])('leaves the transaction to the account signer when %s', async (_label, arrange) => {
+      arrange()
+      sendTransaction(jest.fn())
+      await settle()
+
+      expect(provider.fillTransaction).toHaveBeenCalledTimes(1)
+      expect(accountRequests).toHaveLength(0)
+    })
+
+    // Key changes are self-calls that only the account itself may make.
+    it('never routes an internal request or an app self-call through the key', async () => {
+      provider.sendTransaction(
+        {
+          id: 73,
+          jsonrpc: '2.0',
+          method: 'eth_sendTransaction',
+          _origin: originIdForName(SAF0O_INTERNAL_ORIGIN),
+          params: [{ from: address, to: address, data: '0xabcd', chainId: '0x1' }]
+        },
+        jest.fn(),
+        { type: 'ethereum', id: 1 }
+      )
+      const respond = jest.fn()
+      sendTransaction(respond, originId, { to: address, data: '0xabcd' })
+      await settle()
+
+      expect(provider.fillTransaction).toHaveBeenCalledTimes(1)
+      expect(respond.mock.calls[0][0].error.code).toBe(-32602)
+      expect(accountRequests).toHaveLength(0)
+    })
+  })
+
   it('rejects required atomicity before allocating review or persistent batch state', async () => {
     const respond = jest.fn()
 

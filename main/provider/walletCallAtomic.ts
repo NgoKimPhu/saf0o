@@ -71,6 +71,11 @@ export function walletCallsSimulationOverrides(
   return { [request.account.toLowerCase()]: { code: delegationCode(BigInt(request.chainId)) } }
 }
 
+// The address that signs and pays: an added Ambire key when the account uses one, else the account.
+export function walletCallsSender(request: Readonly<{ account: string; signingKey?: string }>) {
+  return request.signingKey ?? request.account
+}
+
 function executeBySenderData(calls: readonly WalletCall[]) {
   return encodeExecuteBySender(
     calls.map((call) => ({ to: call.to as string, value: BigInt(call.value), data: call.data }))

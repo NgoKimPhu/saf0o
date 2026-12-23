@@ -786,3 +786,52 @@ Such signers now get a row that opens their signer panel, where addresses are tu
 Files: `app/dash/Accounts/index.js`. Guarded by `test/app/dash/Accounts/index.test.js`.
 
 Upstream-PR candidate: yes.
+
+## saf0o: auto-lock setting for hot signers
+
+Screen lock and sleep always locked hot signers. There was no idle limit and no way to turn locking off.
+`main.hotSignerAutoLock` is `'system'` (default, the old behaviour), 5, 15, 60 or 240 idle minutes, or `'never'`. `'never'` also
+ignores screen lock and sleep. Idle time is the whole computer's (`powerMonitor.getSystemIdleTime`), checked every 10 s. The
+default is set on read, so there is no migration. "Lock hot signers when: Close" still applies on its own.
+
+Files: `main/security/signerLockLifecycle.ts`, `main/application.ts`, `main/store/{state/index.ts,state/types/main.ts,actions/index.js}`,
+`main/ipc/schemas.ts`, `main/profileBackup.ts`, `resources/domain/signer/index.ts`, `app/dash/Settings/index.js`. Guarded by
+`test/main/security/signerLockLifecycle.test.ts` and `test/app/dash/Settings/index.test.js`.
+
+Upstream-PR candidate: yes.
+
+## saf0o: transaction status bar keeps the accent colour
+
+A confirmed transaction switched the status bar from the teal accent to the sage `--saf0o-success`. The bar also sat 8px left
+of the review, its steps touched the facts, and "Speed up" wrapped. The success colour rules are gone, the bar uses the
+review's inset, and its fixed height is 140px (was 126px).
+
+Files: `app/tray/Account/Requests/style/saf0o-signing.styl`, `scripts/qualification/ui/policy.cjs`. Guarded by
+`test/app/tray/Footer/txStatusCard.test.js`.
+
+Upstream-PR candidate: no.
+
+## saf0o: sign with an added Ambire key
+
+An added key could be stored on an account but not used. "Sign with key" in Accounts, Delegation picks one per account and chain
+(`main.ambireSigningKeys`). The key must have a Ring or Seed signer in Saf0o. Any nonzero privilege is full control in
+AmbireAccount7702 (`execute`, `executeBySender`), so the key sends `executeBySender(calls)` to the account from its own address
+and pays the fee. No `execute(calls, signature)` encoding is needed, because no one relays the transaction.
+
+- The request is an ordinary `delegated` wallet-call batch with `signingKey` set. Review and simulation run as the account.
+  Nonce, fee, balance check and signature use the key (`walletCallsSender`).
+- An app `eth_sendTransaction` becomes a one-call batch and is answered with the transaction hash after the broadcast. The app's
+  gas and nonce fields are dropped, because they describe a transaction from the account.
+- Before signing, main rechecks the delegation, the key's privilege and the reviewed account code.
+- If the key has no privilege, no signer, or the account is not delegated, the account's own signer is used.
+- The account's own signer still signs: internal requests (key changes, revokes), Send, Deploy, contract creations, calls to
+  the account itself, and transactions with an access list. Messages and typed data are not signed by the key (see `TODOS.md`).
+
+Files: `main/provider/{index,walletCallAtomic,walletCallAdmission,walletCallPreparedExecution}.ts`,
+`main/accounts/{index,types,Account/index}.ts`, `main/eip7702/keys.ts`, `main/rpc/index.js`, `main/ipc/rpcSchemas.ts`,
+`resources/bridge/roles.ts`, `main/store/{state/index.ts,actions/index.js}`, `app/dash/Accounts/AmbireKeys.js`, `app/dash/index.styl`,
+`app/tray/Footer/index.js`, `app/tray/Account/Requests/WalletCallsRequest/index.js`. Guarded by
+`test/main/provider/{index,walletCallPreparedExecution}.test.js`, `test/main/eip7702/keys.test.ts` and
+`test/app/dash/Accounts/AmbireKeys.test.js`.
+
+Upstream-PR candidate: no, it depends on the Ambire patches.

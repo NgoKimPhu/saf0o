@@ -390,3 +390,31 @@ it('fails terminally when signing stops after an earlier confirmed submission', 
   expect(deps.ledger.markTransactionSubmitted).toHaveBeenCalledTimes(1)
   expect(deps.ledger.fail).toHaveBeenCalledTimes(1)
 })
+
+describe('with an Ambire signing key', () => {
+  const owner = '0x7777777777777777777777777777777777777777'
+  const keyInput = (from) => {
+    const calls = [{ to: owner, data: '0xabcd', value: '0x0' }]
+    return {
+      ...input(),
+      account: owner,
+      signingKey: account,
+      calls,
+      preparation: {
+        calls: [{ transaction: transaction(0, calls[0], { from }), maxFee: '0x52080' }],
+        maxFee: '0x52080'
+      }
+    }
+  }
+
+  // The batch still belongs to the account, but only the reviewed key may send its transaction.
+  it('accepts a transaction from the key and refuses one from any other sender', () => {
+    expect(snapshotPreparedWalletCallExecutionInput(keyInput(account))).toMatchObject({
+      account: owner,
+      signingKey: account
+    })
+    expect(() => snapshotPreparedWalletCallExecutionInput(keyInput(owner))).toThrow(
+      'Invalid prepared wallet call transaction'
+    )
+  })
+})

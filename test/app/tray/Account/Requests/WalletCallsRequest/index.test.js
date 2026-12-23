@@ -1,7 +1,10 @@
 import Restore from 'react-restore'
 import { SigningDecisionSummary } from '../../../../../../app/tray/Footer/SigningDecisionSummary'
 import { cleanup, render, screen } from '../../../../../componentSetup'
-import { WalletCallsRequest } from '../../../../../../app/tray/Account/Requests/WalletCallsRequest'
+import {
+  preparationData,
+  WalletCallsRequest
+} from '../../../../../../app/tray/Account/Requests/WalletCallsRequest'
 import { createWalletCallsDraft } from '../../../../../../app/tray/Account/Requests/WalletCallsRequest/adjustment'
 import link from '../../../../../../resources/link'
 
@@ -479,4 +482,21 @@ it('lists the account upgrade approval before token-risk approvals', () => {
     (node) => node.textContent
   )
   expect(titles).toEqual(['Upgrade to Ambire smart account', 'Broad Token Approvals'])
+})
+
+// The key, not the account, sends and pays, so the review must accept that sender and name it.
+it('accepts a prepared transaction from the Ambire signing key only when the request names it', () => {
+  const key = '0x4444444444444444444444444444444444444444'
+  const req = request([{ to: target, value: '0x1', data: '0x' }])
+  req.atomic = 'delegated'
+  req.preparation = {
+    status: 'succeeded',
+    maxFee: quantity(21_000),
+    calls: [
+      { transaction: { from: key, to: account, value: '0x0', chainId: '0x1' }, maxFee: quantity(21_000) }
+    ]
+  }
+
+  expect(preparationData(req).status).toBe('failed')
+  expect(preparationData({ ...req, signingKey: key }).status).toBe('succeeded')
 })

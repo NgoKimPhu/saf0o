@@ -506,7 +506,9 @@ test('bounds Ambire key requests to an address and an explicit add or remove', (
         chainId: 1,
         supported: true,
         discovery: 'incomplete',
-        keys: [{ address: key, privilege: `0x${'0'.repeat(63)}1`, external: true }]
+        keys: [
+          { address: key, privilege: `0x${'0'.repeat(63)}1`, external: true, signable: true, signing: false }
+        ]
       }
     ]).success
   ).toBe(true)

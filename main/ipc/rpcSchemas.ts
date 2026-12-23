@@ -206,7 +206,15 @@ const ambireKeyRpcSchemas = {
           discovery: z.enum(['complete', 'incomplete']).optional(),
           keys: z
             .array(
-              z.object({ address: AddressSchema, privilege: Bytes32Schema, external: z.boolean() }).strict()
+              z
+                .object({
+                  address: AddressSchema,
+                  privilege: Bytes32Schema,
+                  external: z.boolean(),
+                  signable: z.boolean(),
+                  signing: z.boolean()
+                })
+                .strict()
             )
             .max(256)
         })
@@ -216,6 +224,10 @@ const ambireKeyRpcSchemas = {
   requestAmbireKeyChange: {
     request: z.tuple([AddressSchema, ChainIdSchema, AddressSchema, z.boolean()]),
     response: result(TransactionRequestReferenceSchema)
+  },
+  setAmbireSigningKey: {
+    request: z.tuple([AddressSchema, ChainIdSchema, AddressSchema.nullable()]),
+    response: result(z.literal(true))
   },
   requestAmbireKeysClear: {
     request: z.tuple([AddressSchema, ChainIdSchema]),

@@ -74,6 +74,7 @@ const ambireKeyRpcMethods = new Set([
   'getAmbireKeys',
   'requestAmbireKeyChange',
   'requestAmbireKeysClear',
+  'setAmbireSigningKey',
   'getEip7702UpgradeEligibility',
   'requestEip7702Upgrade'
 ])

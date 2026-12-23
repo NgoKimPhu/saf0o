@@ -34,6 +34,7 @@ export interface WalletCallAdmissionInput {
   payload: JSONRPCRequestPayload
   managedSweep?: SweepEvidence
   atomic?: WalletCallsAtomicMode
+  signingKey?: string
 }
 
 function admissionError(code: number, message: string): EVMError {
@@ -159,6 +160,7 @@ export function admitWalletCallBatch(
       batchId: batch.data.id,
       chainId: batch.data.chainId,
       atomic,
+      ...(atomic === 'delegated' && input.signingKey ? { signingKey: input.signingKey.toLowerCase() } : {}),
       calls: calls.map((call) => ({ ...call })),
       approvals: [],
       preparation: { status: 'pending' },

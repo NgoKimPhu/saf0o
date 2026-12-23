@@ -366,6 +366,12 @@ module.exports = {
       keys.includes(key) ? keys : [...keys, key]
     )
   },
+  setAmbireSigningKey: (u, account, chainId, key) => {
+    u('main.ambireSigningKeys', account, (keys = {}) => {
+      const { [String(chainId)]: _previous, ...others } = keys
+      return key ? { ...others, [String(chainId)]: key } : others
+    })
+  },
   setObservedTokenApprovals: (u, entries) => {
     u('main.observedTokenApprovals', () => pruneObservedTokenApprovals(entries))
   },

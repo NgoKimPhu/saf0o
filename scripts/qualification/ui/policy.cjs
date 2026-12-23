@@ -3913,7 +3913,7 @@ const scenarioMatrix = ({ includeReview = false } = {}) => {
         logicalHeight: FULL_SHELL_HEIGHT,
         action: { type: 'clickText', text: 'DELEGATION' },
         ready: '.delegationRevocationEligible',
-        requiredControls: ['Revoke delegation', 'Key address'],
+        requiredControls: ['Revoke delegation', 'Key address', 'Stop signing'],
         requiredText: [
           'RPC-reported delegation target',
           'Reported by configured RPC · eth_getCode',

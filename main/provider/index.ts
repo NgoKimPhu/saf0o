@@ -94,10 +94,12 @@ import {
   submittedApprovalTransactions,
   walletCallsAtomicStatus,
   walletCallsExecutionCalls,
+  walletCallsSender,
   walletCallsSimulationOverrides,
   walletCallsUpgradeRequest,
   type WalletCallsAtomicMode
 } from './walletCallAtomic'
+import { decodePrivilege, encodePrivileges } from '../eip7702/ambire'
 import { isUnsafeRpcForwardingMethod, unsupportedRawTransactionFamily } from './rpcForwarding'
 import { getRequestSignal, inheritRequestSignal } from './requestSignal'
 import { summarizeRpcError } from '../security/rpcLogging'
@@ -309,6 +311,8 @@ export class Provider extends EventEmitter {
 
   handlers: Record<string, RPCRequestCallback> = {}
   private handlerAbortCleanup = new Map<string, () => void>()
+  // eth_sendTransaction callers waiting for the hash of a transaction signed by an Ambire key, by handler id.
+  private ambireKeyResponses = new Map<string, RPCRequestCallback>()
   subscriptions: { [key in SubscriptionType]: Subscription[] } = {
     accountsChanged: [],
     assetsChanged: [],
@@ -1232,7 +1236,7 @@ export class Provider extends EventEmitter {
       },
       execute: async (input, handlerId) => {
         const request = accounts.getRequestForAccount<WalletCallsRequest>(input.account, handlerId)
-        const atomic = request.atomic
+        const { atomic, signingKey } = request
         const recentRecipientCandidate =
           input.managedSweep && request.activityId
             ? Object.freeze({
@@ -1243,12 +1247,12 @@ export class Provider extends EventEmitter {
         if (recentRecipientCandidate) recentRecipientsRuntime.track(recentRecipientCandidate)
 
         try {
-          return await executeWalletCallRuntime(input, {
+          const hashes = await executeWalletCallRuntime(input, {
             accounts:
               atomic === 'upgrade'
                 ? {
                     signTransactionForAccount: (accountId, transaction, cb, beforeSign) => {
-                      this.assertUpgradeCallsCodeStable(accountId, handlerId)
+                      this.assertInnerCallsCodeStable(accountId, handlerId)
                         .then(() =>
                           accounts.signEip7702UpgradeForAccount(
                             accountId,
@@ -1259,7 +1263,15 @@ export class Provider extends EventEmitter {
                         .then((rawTransaction) => cb(null, rawTransaction), cb)
                     }
                   }
-                : accounts,
+                : signingKey
+                  ? {
+                      signTransactionForAccount: (accountId, transaction, cb, beforeSign) => {
+                        this.assertInnerCallsCodeStable(accountId, handlerId)
+                          .then(() => accounts.signAmbireKeyTransaction(signingKey, transaction, beforeSign))
+                          .then((rawTransaction) => cb(null, rawTransaction), cb)
+                      }
+                    }
+                  : accounts,
             connection: this.connection,
             ledger: walletCallBatchLedger,
             recordSubmittedApproval: (transaction, hash) =>
@@ -1274,6 +1286,9 @@ export class Provider extends EventEmitter {
             },
             revalidateBeforeCall: async (transaction, index) => {
               if (atomic) await this.assertWalletCallsAtomicCode(input.account, input.chainId, atomic)
+              if (signingKey && !(await this.ambireKeyActive(input.account, input.chainId, signingKey))) {
+                throw new Error('The Ambire signing key was removed. Nothing was signed or sent.')
+              }
               if (!input.managedSweep) return
               const request = accounts.getRequestForAccount<WalletCallsRequest>(input.account, handlerId)
               if (
@@ -1298,7 +1313,10 @@ export class Provider extends EventEmitter {
               }
             }
           })
+          this.answerAmbireKeyTransaction(request, hashes[0])
+          return hashes
         } catch (error) {
+          this.answerAmbireKeyTransaction(request, undefined, error)
           if (recentRecipientCandidate) {
             try {
               if (
@@ -1351,13 +1369,20 @@ export class Provider extends EventEmitter {
         }
       }
 
+      const signingKey =
+        atomic === 'delegated' ? await this.ambireSigningKey(currentAccount.id, request.chainId) : undefined
+      if (accounts.current()?.id !== currentAccount.id) {
+        throw { code: 4100, message: 'Wallet-call account is no longer selected' }
+      }
+
       return this.createWalletCallLifecycle().admit(
         {
           handlerId: uuid(),
           origin: payload._origin,
           account: currentAccount.id,
           payload,
-          ...(atomic ? { atomic } : {})
+          ...(atomic ? { atomic } : {}),
+          ...(signingKey ? { signingKey } : {})
         },
         res
       )
@@ -1376,6 +1401,81 @@ export class Provider extends EventEmitter {
     })
   }
 
+  private async ambireKeyActive(account: string, chainId: string, key: string) {
+    const result = await this.walletCallsRpc(Number(BigInt(chainId)), 'eth_call', [
+      { to: account, data: encodePrivileges(key) },
+      'latest'
+    ])
+    return BigInt(decodePrivilege(String(result))) !== 0n
+  }
+
+  // The added key the user chose to sign with for this account and chain, if it still works.
+  // Otherwise the account's own signer signs, as without a key.
+  private async ambireSigningKey(account: string, chainId: string): Promise<string | undefined> {
+    const key = store('main.ambireSigningKeys', account.toLowerCase(), String(BigInt(chainId)))
+    if (typeof key !== 'string' || !accounts.hasSoftwareSigner(key)) return undefined
+    return (await this.ambireKeyActive(account, chainId, key).catch(() => false)) ? key : undefined
+  }
+
+  // Runs an app transaction as a one-call batch signed by the account's Ambire key, and answers the app
+  // with the transaction hash. Returns false when the account's own signer must sign.
+  private async sendTransactionWithAmbireKey(
+    payload: RPC.SendTransaction.Request,
+    tx: Readonly<RPC.SendTransaction.TxParams>,
+    account: string,
+    res: RPCRequestCallback
+  ) {
+    const chainId = toRpcQuantity(BigInt(tx.chainId))
+    if (!tx.to || tx.accessList || tx.to.toLowerCase() === account.toLowerCase()) return false
+    const params = {
+      version: '2.0.0',
+      from: account.toLowerCase(),
+      chainId,
+      atomicRequired: false,
+      calls: [{ to: tx.to, data: tx.data || '0x', value: toRpcQuantity(BigInt(tx.value || '0x0')) }]
+    }
+    if ((await this.walletCallsAtomicMode(account, parseSendCalls([params]))) !== 'delegated') return false
+    const signingKey = await this.ambireSigningKey(account, chainId)
+    if (!signingKey) return false
+    if (accounts.current()?.id !== account) {
+      throw { code: 4100, message: 'Transaction account is no longer selected' }
+    }
+
+    const handlerId = uuid()
+    this.ambireKeyResponses.set(handlerId, res)
+    try {
+      this.createWalletCallLifecycle().admit(
+        {
+          handlerId,
+          origin: payload._origin,
+          account,
+          payload: { ...payload, method: 'wallet_sendCalls', params: [params] } as JSONRPCRequestPayload,
+          atomic: 'delegated',
+          signingKey
+        },
+        // Approval answers with a batch id, which eth_sendTransaction must not return. Execution sends the hash.
+        inheritRequestSignal(res, (response: RPCResponsePayload) => {
+          if (!response.error) return
+          this.ambireKeyResponses.delete(handlerId)
+          res(response)
+        })
+      )
+    } catch (error) {
+      this.ambireKeyResponses.delete(handlerId)
+      throw error
+    }
+    return true
+  }
+
+  private answerAmbireKeyTransaction(request: WalletCallsRequest, hash?: string, error?: unknown) {
+    const res = this.ambireKeyResponses.get(request.handlerId)
+    if (!res) return
+    this.ambireKeyResponses.delete(request.handlerId)
+    const payload = request.payload as RPCRequestPayload
+    if (hash) res({ id: payload.id, jsonrpc: payload.jsonrpc, result: hash })
+    else resError(error instanceof Error ? error : new Error('Transaction failed'), payload, res)
+  }
+
   private walletCallsAtomicStatus(account: string, chainId: bigint) {
     return walletCallsAtomicStatus(chainId, account, accounts.hasSoftwareSigner(account), (address) =>
       this.walletCallsRpc(Number(chainId), 'eth_getCode', [address, 'latest'])
@@ -1387,8 +1487,8 @@ export class Provider extends EventEmitter {
     return chooseWalletCallsAtomicMode(request, status)
   }
 
-  // The upgrade path skips Account.signTransaction, so recheck the reviewed sender and inner targets here.
-  private async assertUpgradeCallsCodeStable(accountId: string, handlerId: string) {
+  // The upgrade and signing-key paths skip Account.signTransaction, so recheck the reviewed sender and inner targets here.
+  private async assertInnerCallsCodeStable(accountId: string, handlerId: string) {
     const request = accounts.getRequestForAccount<WalletCallsRequest>(accountId, handlerId)
     const reviewed =
       request.simulation.status === 'pending' ? undefined : request.simulation.accountCodeEvidence
@@ -1689,15 +1789,12 @@ export class Provider extends EventEmitter {
         'The wallet-call funding requirement could not be verified. Nothing was signed or sent.'
       )
     }
-    const pendingNonce = await this.walletCallsRpcQuantity(
-      chainId,
-      'eth_getTransactionCount',
-      request.account
-    )
+    const sender = walletCallsSender(request)
+    const pendingNonce = await this.walletCallsRpcQuantity(chainId, 'eth_getTransactionCount', sender)
     const executionCalls = walletCallsExecutionCalls(request)
     const preparation = await prepareWalletCallBatch(
       {
-        account: request.account,
+        account: sender,
         chainId: request.chainId,
         pendingNonce,
         calls: executionCalls,
@@ -1722,7 +1819,7 @@ export class Provider extends EventEmitter {
     // An atomic batch simulates its decoded calls, matching the review in Account.refreshWalletCallsSimulation.
     const stateOverrides = walletCallsSimulationOverrides(request)
     const [available, l1Fees, simulation] = await Promise.all([
-      this.walletCallsRpcQuantity(chainId, 'eth_getBalance', request.account),
+      this.walletCallsRpcQuantity(chainId, 'eth_getBalance', sender),
       this.walletCallsL1Fees(chainId, transactions, request.atomic),
       simulateWalletCalls(
         request.atomic
@@ -1773,7 +1870,8 @@ export class Provider extends EventEmitter {
       chainId: request.chainId,
       calls: executionCalls,
       preparation,
-      ...(request.managedSweep ? { managedSweep: request.managedSweep } : {})
+      ...(request.managedSweep ? { managedSweep: request.managedSweep } : {}),
+      ...(request.signingKey ? { signingKey: request.signingKey } : {})
     })
     const simulationSnapshot = JSON.stringify(simulation)
     const claimEvidence: Readonly<WalletCallsClaimEvidence> = Object.freeze({
@@ -1785,9 +1883,12 @@ export class Provider extends EventEmitter {
       JSON.stringify(request.simulation) !== simulationSnapshot
 
     // The wrapper carries value 0; the account pays the inner call values from its own balance.
+    // A signing key pays only the fee. The simulation covers the values, because it runs as the account.
     const innerValue = request.calls.reduce((total, call) => total + BigInt(call.value), 0n)
     const funding = walletCallFundingEvidence(
-      request.atomic ? transactions.map((tx) => ({ ...tx, value: toRpcQuantity(innerValue) })) : transactions,
+      request.atomic && !request.signingKey
+        ? transactions.map((tx) => ({ ...tx, value: toRpcQuantity(innerValue) }))
+        : transactions,
       available,
       l1Fees
     )
@@ -1838,7 +1939,9 @@ export class Provider extends EventEmitter {
       if (preflight.funding.missing !== '0x0') {
         throw new WalletCallFundingError(
           WALLET_CALL_FUNDING_ERROR,
-          'The selected account cannot cover this wallet-call batch and its maximum fees. Nothing was signed or sent.',
+          currentRequest.signingKey
+            ? 'The Ambire signing key cannot cover the maximum network fee. Nothing was signed or sent.'
+            : 'The selected account cannot cover this wallet-call batch and its maximum fees. Nothing was signed or sent.',
           preflight.funding
         )
       }
@@ -2366,7 +2469,11 @@ export class Provider extends EventEmitter {
     res: RPCRequestCallback,
     targetChain: Chain,
     onQueued?: (handlerId: string) => void,
-    trustedMetadata?: Pick<TransactionRequest, 'replacement' | 'nativeMax' | 'recentRecipient' | 'deployment'>
+    trustedMetadata?: Pick<
+      TransactionRequest,
+      'replacement' | 'nativeMax' | 'recentRecipient' | 'deployment'
+    >,
+    accountSigns = false
   ) {
     try {
       const txParams = payload.params[0]
@@ -2511,6 +2618,24 @@ export class Provider extends EventEmitter {
           payload,
           res
         )
+      }
+
+      // Apps only: saf0o's own requests (key changes, Send, Deploy, speed-ups) need the account's signer.
+      if (
+        !accountSigns &&
+        !trustedMetadata &&
+        !managedSendOriginAuthorized &&
+        !managedDeploymentOriginAuthorized &&
+        payload._origin !== originIdForName(SAF0O_INTERNAL_ORIGIN) &&
+        store('main.ambireSigningKeys', currentAccount.id, String(targetChain.id))
+      ) {
+        this.sendTransactionWithAmbireKey(payload, tx, currentAccount.id, res).then(
+          (sent) => {
+            if (!sent) this.sendTransaction(payload, res, targetChain, onQueued, undefined, true)
+          },
+          (error) => resError(error as EVMError, payload, res)
+        )
+        return
       }
 
       this.fillTransaction({ ...tx, from }, (err, transactionMetadata) => {

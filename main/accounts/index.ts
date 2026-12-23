@@ -2533,11 +2533,16 @@ export class Accounts extends EventEmitter {
     const request = currentAccount.requests[handlerId]
     if (!request) return cb(new Error(`Could not locate request ${handlerId}`))
 
-    if (isWatchOnlyAccountType(currentAccount.lastSignerType)) {
+    // With an Ambire signing key, the key's own account signs, so its signer must be ready.
+    const signingKey = request.type === 'walletCalls' ? (request as WalletCallsRequest).signingKey : undefined
+    const signingAccount = signingKey ? this.accounts[signingKey] : currentAccount
+    if (!signingAccount) return cb(new Error('No signer'))
+
+    if (isWatchOnlyAccountType(signingAccount.lastSignerType)) {
       return cb(new Error(WATCH_ONLY_SIGNING_ERROR))
     }
 
-    const signer = currentAccount.getSigner()
+    const signer = signingAccount.getSigner()
 
     const signerUnavailable = (knownSigner?: Signer) => {
       const crumb = knownSigner ? signerPanelCrumb(knownSigner) : accountPanelCrumb()
@@ -2549,7 +2554,7 @@ export class Accounts extends EventEmitter {
     if (!signer) {
       // if no signer is active, check if this account was previously relying on a
       // hardware signer that is currently disconnected
-      const unavailableSigners = findUnavailableSigners(currentAccount.lastSignerType, storeApi.getSigners())
+      const unavailableSigners = findUnavailableSigners(signingAccount.lastSignerType, storeApi.getSigners())
 
       // if there is only one matching disconnected signer, open the signer panel so it can be unlocked
       if (unavailableSigners.length === 1) return signerUnavailable(unavailableSigners[0])
@@ -3937,6 +3942,23 @@ export class Accounts extends EventEmitter {
   hasSoftwareSigner(accountId: string) {
     const type = this.accounts[accountId.toLowerCase()]?.lastSignerType
     return type === 'ring' || type === 'seed'
+  }
+
+  // Signs a transaction sent by an added Ambire key. The key's own account did not review it, so the
+  // caller must recheck the reviewed account code first.
+  async signAmbireKeyTransaction(key: string, transaction: TransactionData, beforeSign?: () => void) {
+    const account = this.accounts[key.toLowerCase()]
+    const signer = account?.getSigner()
+    const index = signer?.addresses.findIndex((address) => address.toLowerCase() === account?.id) ?? -1
+    if (!signer || index < 0 || transaction.from?.toLowerCase() !== account?.id) {
+      throw new Error('The Ambire signing key is not available')
+    }
+    beforeSign?.()
+    return new Promise<string>((resolve, reject) =>
+      signer.signTransaction(index, transaction, (error, signed) =>
+        error || !signed ? reject(error || new Error('Missing signed transaction')) : resolve(signed)
+      )
+    )
   }
 
   async signEip7702UpgradeForAccount(

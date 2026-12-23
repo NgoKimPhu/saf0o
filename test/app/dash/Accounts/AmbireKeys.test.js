@@ -113,3 +113,21 @@ it('marks keys added outside Saf0o and warns when the key history is incomplete'
   expect(screen.getByRole('alert').textContent).toContain('could not return the account’s full key history')
   expect(onActiveKeys).toHaveBeenCalledWith(1, true)
 })
+
+it('offers signing only for an active key that Saf0o can sign with', async () => {
+  const privilege = `0x${'0'.repeat(63)}1`
+  answer({
+    account,
+    chainId: 1,
+    supported: true,
+    keys: [
+      { address: activeKey, privilege, signable: true, signing: false },
+      { address: newKey, privilege, signable: false, signing: false },
+      { address: inactiveKey, privilege: `0x${'0'.repeat(64)}`, signable: true, signing: false }
+    ]
+  })
+  const { user } = render(<AmbireKeys account={account} chainId={1} />)
+
+  await user.click(await screen.findByRole('button', { name: 'Sign with key' }))
+  expect(link.rpc).toHaveBeenCalledWith('setAmbireSigningKey', account, 1, activeKey, expect.any(Function))
+})

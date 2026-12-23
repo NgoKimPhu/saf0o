@@ -83,9 +83,15 @@ export const preparationData = (req) => {
     const tx =
       Array.isArray(preparation.calls) && preparation.calls.length === 1 && preparation.calls[0].transaction
     const total = quantity(preparation.maxFee)
-    const self = (address) =>
-      typeof address === 'string' && address.toLowerCase() === req.account?.toLowerCase()
-    if (!tx || !self(tx.from) || !self(tx.to) || tx.value !== '0x0' || tx.chainId !== req.chainId) {
+    const matches = (address, expected) =>
+      typeof address === 'string' && address.toLowerCase() === expected?.toLowerCase()
+    if (
+      !tx ||
+      !matches(tx.from, req.signingKey || req.account) ||
+      !matches(tx.to, req.account) ||
+      tx.value !== '0x0' ||
+      tx.chainId !== req.chainId
+    ) {
       return { status: 'failed', reason: 'Prepared transactions no longer match this batch.' }
     }
     if (total === undefined) return { status: 'failed', reason: 'Prepared fee evidence is invalid.' }
@@ -323,6 +329,11 @@ export class WalletCallsRequest extends React.Component {
             </h2>
             <p>{req.atomic ? 'Atomic execution in one transaction' : 'Sequential execution'}</p>
           </div>
+          {req.signingKey ? (
+            <p title={req.signingKey}>
+              {`Signed by Ambire key ${req.signingKey.slice(0, 6)}…${req.signingKey.slice(-4)}, which pays the network fee`}
+            </p>
+          ) : null}
           {req.atomic === 'upgrade' ? (
             <div className='walletCallsAtomicWarning walletCallsUpgradeNotice' role='status'>
               <strong>

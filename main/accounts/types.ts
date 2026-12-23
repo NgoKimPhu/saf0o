@@ -315,6 +315,8 @@ export interface WalletCallsRequest extends AccountRequest<'walletCalls'> {
   chainId: string
   // false: one transaction per call. Otherwise one self-call runs every call through the Ambire delegate.
   atomic: false | 'delegated' | 'upgrade'
+  // An added Ambire key that signs, sends and pays for the 'delegated' transaction instead of the account.
+  signingKey?: string
   calls: Array<{
     to?: string
     data: string

@@ -8,7 +8,7 @@ import { maxFee } from '../transaction'
 import { executeWalletCallBatch, hashSignedTransaction, snapshotWalletCalls } from './walletCallExecution'
 import type { PreparedWalletCallBatch } from './walletCallPreparation'
 import { inspectSignedEip7702UpgradeTransaction } from '../eip7702'
-import { walletCallsUpgradeRequest } from './walletCallAtomic'
+import { walletCallsSender, walletCallsUpgradeRequest } from './walletCallAtomic'
 import type { WalletCall } from './walletCalls'
 
 const ADDRESS = /^0x[0-9a-fA-F]{40}$/
@@ -30,6 +30,7 @@ export interface PreparedWalletCallExecutionInput {
   calls: readonly WalletCall[]
   preparation: PreparedWalletCallBatch
   managedSweep?: SweepEvidence
+  signingKey?: string
 }
 
 export interface PreparedWalletCallExecutionSnapshot {
@@ -40,6 +41,7 @@ export interface PreparedWalletCallExecutionSnapshot {
   readonly calls: readonly Readonly<WalletCall>[]
   readonly preparation: PreparedWalletCallBatch
   readonly managedSweep?: SweepEvidence
+  readonly signingKey?: string
 }
 
 interface PreparedWalletCallExecutionDependencies {
@@ -77,7 +79,7 @@ function snapshotTransaction(
   const priorityFee = baseFee ? parseRpcQuantity(transaction.maxPriorityFeePerGas) : 0n
 
   if (
-    from !== input.account.toLowerCase() ||
+    from !== walletCallsSender(input).toLowerCase() ||
     chainId === undefined ||
     toRpcQuantity(chainId) !== input.chainId ||
     nonce === undefined ||
@@ -275,7 +277,8 @@ export function snapshotPreparedWalletCallExecutionInput(
       calls: Object.freeze(preparedSnapshot),
       maxFee: toRpcQuantity(aggregateFee)
     }),
-    ...(managedSweep ? { managedSweep } : {})
+    ...(managedSweep ? { managedSweep } : {}),
+    ...(input.signingKey ? { signingKey: input.signingKey.toLowerCase() } : {})
   })
 }
 

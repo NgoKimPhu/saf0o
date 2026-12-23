@@ -2770,7 +2770,15 @@ const rpcReplyFor = (scenario, method) => {
       chainId: 10,
       supported: true,
       discovery: 'complete',
-      keys: [{ address: QUALIFICATION_DELEGATE, privilege: `0x${'0'.repeat(64)}`, external: false }]
+      keys: [
+        {
+          address: QUALIFICATION_DELEGATE,
+          privilege: `0x${'0'.repeat(64)}`,
+          external: false,
+          signable: true,
+          signing: true
+        }
+      ]
     }
   }
   if (scenario.state === 'delegation' && method === 'getEip7702RevocationEligibility') {

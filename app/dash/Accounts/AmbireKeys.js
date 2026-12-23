@@ -11,6 +11,10 @@ export class AmbireKeys extends React.Component {
 
   componentDidMount() {
     this.mounted = true
+    this.load()
+  }
+
+  load() {
     link.rpc('getAmbireKeys', this.props.account, this.props.chainId, (error, result) => {
       if (!this.mounted || error || !result?.supported) return
       const incomplete = result.discovery !== 'complete'
@@ -47,6 +51,15 @@ export class AmbireKeys extends React.Component {
     link.rpc('requestAmbireKeyChange', account, chainId, key, add, this.openRequest)
   }
 
+  useForSigning(key) {
+    if (!this.start()) return
+    link.rpc('setAmbireSigningKey', this.props.account, this.props.chainId, key, (error) => {
+      if (!this.mounted) return
+      this.setState({ busy: false, message: error ? 'Couldn’t change the signing key.' : '' })
+      if (!error) this.load()
+    })
+  }
+
   clearKeys() {
     if (!this.start()) return
     link.rpc('requestAmbireKeysClear', this.props.account, this.props.chainId, this.openRequest)
@@ -61,6 +74,9 @@ export class AmbireKeys extends React.Component {
       <div className='ambireKeys'>
         <span>Ambire account keys</span>
         <small>Keys on this network, from Saf0o and from the account’s on-chain history.</small>
+        {keys.some(({ signable, signing }) => signable || signing) ? (
+          <small>A key set to sign signs app transactions and pays their network fee.</small>
+        ) : null}
         {incomplete ? (
           <p role='alert'>
             The configured RPC could not return the account’s full key history, so this list can miss keys.
@@ -68,10 +84,21 @@ export class AmbireKeys extends React.Component {
             full chain history.
           </p>
         ) : null}
-        {keys.map(({ address, privilege, external }) => (
+        {keys.map(({ address, privilege, external, signable, signing }) => (
           <div key={address} className='ambireKeysRow'>
             <code title={address}>{address}</code>
             {external ? <small>Added outside Saf0o</small> : null}
+            {signing || (signable && privilege !== ZERO_PRIVILEGE) ? (
+              <button
+                type='button'
+                className='saf0oControl'
+                aria-pressed={signing}
+                disabled={busy}
+                onClick={() => this.useForSigning(signing ? null : address)}
+              >
+                {signing ? 'Stop signing' : 'Sign with key'}
+              </button>
+            ) : null}
             {privilege === ZERO_PRIVILEGE ? (
               <small>Inactive</small>
             ) : (
