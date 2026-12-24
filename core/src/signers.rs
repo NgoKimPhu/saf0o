@@ -31,7 +31,7 @@ pub enum Kind {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct Stored {
+pub(crate) struct Stored {
     id: String,
     /// Kept in the letter case they were created with, because the id is a hash of this text.
     addresses: Vec<String>,
@@ -76,7 +76,7 @@ impl Stored {
     }
 
     /// Reads a file and checks that its name, id and addresses belong together.
-    fn parse(bytes: &[u8], name: &str) -> io::Result<Self> {
+    pub(crate) fn parse(bytes: &[u8], name: &str) -> io::Result<Self> {
         let invalid = |message: &str| io::Error::new(io::ErrorKind::InvalidData, message);
         let value: Value = serde_json::from_slice(bytes)?;
         let mut stored: Self = if value["format"] == WRAPPER {
@@ -90,7 +90,7 @@ impl Stored {
         if valid { Ok(stored) } else { Err(invalid("the signer file does not match its name or addresses")) }
     }
 
-    fn save(&self, directory: &Path) -> io::Result<()> {
+    pub(crate) fn save(&self, directory: &Path) -> io::Result<()> {
         let bytes = serde_json::to_vec(self)?;
         let bytes = match os::protect(&bytes)? {
             Some(sealed) => {

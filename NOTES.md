@@ -8,6 +8,9 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws` from `../saf0o`.
   Build the binary first: `cargo build -p saf0o-core --example headless`.
 
+- `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
+  run `cargo run -p saf0o-core --example import_check <folder>` on Windows: it prints counts and writes nothing.
+
 ## Rules
 - The profile JSON keeps the Electron app's `main` shape, and unknown fields are preserved.
 - Protocol bytes must match the companion: `core/tests/fixtures/v3-transcript.json` is the shared fixture.

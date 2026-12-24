@@ -5,6 +5,7 @@ pub mod api;
 pub mod chains;
 pub mod gas;
 pub mod history;
+pub mod import;
 pub mod keys;
 pub mod message;
 pub mod operation;
