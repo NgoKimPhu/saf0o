@@ -1,0 +1,593 @@
+import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
+import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
+
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome }
+export enum AddKind { menu, create, phrase, key, watch }
+
+export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
+export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string }
+export struct RequestItem { id: string, title: string, origin: string }
+export struct Line { label: string, value: string, mono: bool }
+export struct Change { asset: string, amount: string, incoming: bool }
+export struct Review {
+    id: string, title: string, origin: string, chain: string, button: string,
+    lines: [Line], changes: [Change], warnings: [string], notes: [string], body: string,
+    fee: string, fee-usd: string, problem: string, signs: bool, access: bool, editable: bool,
+    signer: string, signer-address: string, locked: bool, watch: bool,
+    max-fee: string, priority: string, gas: string,
+}
+export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int }
+export struct AppItem { id: string, name: string, detail: string, blocked: bool }
+export struct Companion { id: string, name: string }
+export struct NetworkItem { id: string, name: string, detail: string, on: bool }
+export struct EndpointItem { id: string, name: string, status: string, on: bool }
+
+component Tabs inherits Rectangle {
+    in property <Page> page;
+    callback go(Page);
+    height: 56px; background: Theme.footer;
+    Divider { y: 0; }
+    HorizontalLayout {
+        for tab in [{ name: "Assets", page: Page.home }, { name: "Activity", page: Page.activity }, { name: "Apps", page: Page.apps }, { name: "Settings", page: Page.settings }]: Pressable {
+            label: tab.name; horizontal-stretch: 1;
+            accessible-role: AccessibleRole.tab;
+            accessible-item-selected: tab.page == root.page;
+            background: self.hovered ? Theme.hover : transparent;
+            border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+            clicked => { root.go(tab.page); }
+            Label {
+                text: tab.name; horizontal-alignment: center; accessible-role: none;
+                color: tab.page == root.page ? Theme.text : Theme.muted; font-weight: tab.page == root.page ? 600 : 400;
+            }
+            Rectangle { y: 0; height: 2px; background: tab.page == root.page ? Theme.accent : transparent; }
+        }
+    }
+}
+
+component AccountHeader inherits Pressable {
+    in property <AccountItem> account;
+    label: "Switch account. " + account.name;
+    height: 72px;
+    background: self.hovered ? Theme.hover : transparent;
+    border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 12px;
+        VerticalLayout { alignment: center; Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; accessible-role: none; } }
+        VerticalLayout {
+            alignment: center; spacing: 2px; horizontal-stretch: 1;
+            Label { text: account.name; font-size: 16px; font-weight: 600; overflow: elide; accessible-role: none; }
+            Mono { text: account.address; color: Theme.muted; font-size: 12px; accessible-role: none; }
+        }
+        Muted { text: account.kind + "  ›"; accessible-role: none; }
+    }
+    Divider { y: parent.height - 1px; }
+}
+
+export component HomePage inherits VerticalLayout {
+    in property <AccountItem> account;
+    in property <[AssetItem]> assets;
+    in property <[RequestItem]> requests;
+    in property <bool> unlocked;
+    callback go(Page);
+    callback open(string);
+    callback send(string);
+    callback copy();
+    callback lock();
+    AccountHeader { account: account; clicked => { root.go(Page.accounts); } }
+    VerticalLayout {
+        padding: 16px; spacing: 14px;
+        Label { text: account.total; font-size: 32px; font-weight: 600; height: 40px; }
+        HorizontalLayout {
+            spacing: 10px;
+            Action { text: "Send"; primary: true; enabled: account.can-sign; horizontal-stretch: 1; clicked => { root.send(""); } }
+            Action { text: "Copy address"; horizontal-stretch: 1; clicked => { root.copy(); } }
+            if unlocked: Action { text: "Lock"; horizontal-stretch: 0; clicked => { root.lock(); } }
+        }
+        for request in requests: Pressable {
+            label: "Review: " + request.title; height: 58px; border-radius: 8px;
+            background: Theme.selected; border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : Theme.accent;
+            clicked => { root.open(request.id); }
+            HorizontalLayout {
+                padding-left: 14px; padding-right: 14px;
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Label { text: request.title; font-weight: 600; overflow: elide; accessible-role: none; }
+                    Muted { text: request.origin; overflow: elide; accessible-role: none; }
+                }
+                Label { text: "Review ›"; color: Theme.focus; accessible-role: none; }
+            }
+        }
+    }
+    Divider {}
+    if assets.length == 0: VerticalLayout { padding: 24px; Muted { text: "No assets on the enabled networks yet"; horizontal-alignment: center; } Rectangle {} }
+    if assets.length > 0: ListView {
+        vertical-stretch: 1;
+        for asset in assets: Pressable {
+            height: 62px; label: asset.symbol + ", " + asset.amount + ", " + asset.usd;
+            enabled: account.can-sign;
+            background: self.hovered ? Theme.hover : transparent;
+            border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+            clicked => { root.send(asset.key); }
+            HorizontalLayout {
+                padding-left: 16px; padding-right: 16px; spacing: 12px;
+                VerticalLayout {
+                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                    Label { text: asset.symbol; font-weight: 600; overflow: elide; accessible-role: none; }
+                    Muted { text: asset.detail; overflow: elide; accessible-role: none; }
+                }
+                VerticalLayout {
+                    alignment: center; spacing: 2px;
+                    Mono { text: asset.usd; font-size: 14px; horizontal-alignment: right; accessible-role: none; }
+                    Mono { text: asset.amount; color: Theme.muted; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
+                }
+            }
+        }
+    }
+    Tabs { page: Page.home; go(page) => { root.go(page); } }
+}
+
+export component AccountsPage inherits VerticalLayout {
+    in property <[AccountItem]> accounts;
+    callback go(Page);
+    callback select(string);
+    callback manage(AccountItem);
+    Header { title: "Accounts"; back-clicked => { root.go(Page.home); } Action { small: true; y: 13px; text: "Add"; clicked => { root.go(Page.add); } } }
+    ListView {
+        vertical-stretch: 1;
+        for account in accounts: Rectangle {
+            height: 72px;
+            row := Pressable {
+                x: 16px; y: 8px; width: parent.width - 32px; height: 64px; border-radius: 8px;
+                label: account.name + ", " + account.kind + ", " + account.total;
+                border-width: self.focused ? 2px : 1px;
+                border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
+                background: account.selected ? Theme.selected : self.hovered ? #171a20 : Theme.card;
+                clicked => { root.select(account.id); }
+                HorizontalLayout {
+                    padding: 12px; padding-right: 64px; spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; spacing: 2px; alignment: center;
+                        Label { text: account.name; font-weight: 600; overflow: elide; accessible-role: none; }
+                        Mono { text: account.address; font-size: 12px; color: Theme.muted; accessible-role: none; }
+                    }
+                    VerticalLayout {
+                        spacing: 2px; alignment: center;
+                        Mono { text: account.total; horizontal-alignment: right; accessible-role: none; }
+                        Muted { text: account.kind; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
+                    }
+                }
+            }
+            Action { small: true; x: parent.width - 68px; y: 23px; width: 40px; text: "⋯"; label: "Manage " + account.name; clicked => { root.manage(account); } }
+        }
+    }
+}
+
+export component AccountPage inherits VerticalLayout {
+    in property <AccountItem> account;
+    in property <[NetworkItem]> upgrades;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback rename(string);
+    callback remove();
+    callback next();
+    callback downgrade(string);
+    property <bool> confirm;
+    Header { title: account.name; back-clicked => { root.go(Page.accounts); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 20px; alignment: start;
+            Mono { text: account.id; wrap: char-wrap; }
+            HorizontalLayout {
+                spacing: 10px;
+                name := Field { label: "Name"; text: account.name; horizontal-stretch: 1; accepted => { root.rename(self.text); } }
+                VerticalLayout { alignment: end; Action { text: "Save"; height: 42px; clicked => { root.rename(name.text); } } }
+            }
+            if account.kind == "Phrase": Action { text: "Add the next account of this phrase"; clicked => { root.next(); } }
+            for chain in upgrades: Card {
+                VerticalLayout {
+                    padding: 14px; spacing: 10px;
+                    Label { text: "Smart account on " + chain.name; font-weight: 600; }
+                    Paragraph { text: "This account runs contract code there, so it can do several calls at once."; }
+                    Action { small: true; text: "Make it a plain account again"; clicked => { root.downgrade(chain.id); } }
+                }
+            }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Divider {}
+            if !confirm: Action { text: "Remove account"; ink: Theme.danger; clicked => { confirm = true; } }
+            if confirm: Notice {
+                ink: Theme.danger;
+                text: account.last ? "This deletes the key from this computer. Without your recovery phrase or private key, the money in this account is lost." : "The account leaves the list. You can add it again later.";
+            }
+            if confirm: HorizontalLayout {
+                spacing: 10px;
+                Action { text: "Keep"; horizontal-stretch: 1; clicked => { confirm = false; } }
+                Action { text: account.last ? "Delete the key" : "Remove"; ink: Theme.danger; horizontal-stretch: 1; clicked => { root.remove(); } }
+            }
+        }
+    }
+}
+
+export component AddPage inherits VerticalLayout {
+    in property <string> message;
+    in property <bool> busy;
+    in-out property <string> phrase;
+    in-out property <AddKind> kind;
+    callback go(Page);
+    callback generate();
+    callback import-phrase(string, string, string);
+    callback import-key(string, string, string);
+    callback watch(string, string);
+    Header {
+        title: kind == AddKind.menu ? "Add account" : kind == AddKind.create ? "New recovery phrase" : kind == AddKind.phrase ? "Import phrase" : kind == AddKind.key ? "Import private key" : "Watch address";
+        back-clicked => { if (kind == AddKind.menu) { root.go(Page.accounts); } else { kind = AddKind.menu; phrase = ""; } }
+    }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            if kind == AddKind.menu: VerticalLayout {
+                spacing: 10px;
+                Action { text: "Create a new recovery phrase"; primary: true; clicked => { root.generate(); kind = AddKind.create; } }
+                Action { text: "Import a recovery phrase"; clicked => { kind = AddKind.phrase; } }
+                Action { text: "Import a private key"; clicked => { kind = AddKind.key; } }
+                Action { text: "Watch an address"; clicked => { kind = AddKind.watch; } }
+            }
+            if kind == AddKind.create: VerticalLayout {
+                spacing: 14px;
+                Paragraph { text: "Write these 12 words on paper, in this order. Anyone who has them can take your money. Without them, nobody can restore the account."; }
+                Card { VerticalLayout { padding: 16px; Mono { text: root.phrase; font-size: 16px; wrap: word-wrap; } } }
+                Check { text: "I wrote the words down"; checked <=> root.saved; }
+            }
+            if kind == AddKind.phrase: words := Field { label: "Recovery phrase"; placeholder: "12 to 24 words"; multiline: true; mono: true; text <=> root.phrase; }
+            if kind == AddKind.key: Field { label: "Private key"; placeholder: "0x…"; secret: true; mono: true; text <=> root.phrase; }
+            if kind == AddKind.watch: Field { label: "Address"; placeholder: "0x…"; mono: true; text <=> root.phrase; }
+            if kind != AddKind.menu: VerticalLayout {
+                spacing: 16px;
+                name := Field { label: "Account name"; placeholder: "Account"; }
+                if kind != AddKind.watch: secrets := VerticalLayout {
+                    spacing: 16px;
+                    first := Field { label: "Password"; placeholder: "At least 8 characters, better 12 or more"; secret: true; text <=> root.first; }
+                    Field { label: "Repeat the password"; secret: true; text <=> root.second; }
+                    if root.first != "" && root.second != "" && root.first != root.second: Muted { text: "The passwords differ"; color: Theme.warning; }
+                }
+                if message != "": Notice { text: message; ink: Theme.danger; }
+                Action {
+                    primary: true;
+                    text: busy ? "Working…" : kind == AddKind.create ? "Create the account" : "Add account";
+                    enabled: !busy && root.phrase != "" && (kind != AddKind.create || root.saved) && (kind == AddKind.watch || (root.first != "" && root.first == root.second));
+                    clicked => {
+                        if (kind == AddKind.watch) { root.watch(root.phrase, name.text); }
+                        else if (kind == AddKind.key) { root.import-key(root.phrase, root.first, name.text); }
+                        else { root.import-phrase(root.phrase, root.first, name.text); }
+                    }
+                }
+            }
+        }
+    }
+    property <string> first;
+    property <string> second;
+    property <bool> saved;
+}
+
+export component SendPage inherits VerticalLayout {
+    in property <[AssetItem]> assets;
+    in-out property <string> asset;
+    in property <AssetItem> chosen;
+    in-out property <string> amount;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback pick(string);
+    callback max();
+    callback submit(string, string);
+    Header { title: "Send"; back-clicked => { root.go(Page.home); } }
+    if asset == "": ListView {
+        vertical-stretch: 1;
+        for item in assets: Pressable {
+            height: 58px; label: item.symbol + ", " + item.detail;
+            background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+            clicked => { root.pick(item.key); }
+            HorizontalLayout {
+                padding-left: 20px; padding-right: 20px;
+                VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: item.symbol; font-weight: 600; accessible-role: none; } Muted { text: item.detail; overflow: elide; accessible-role: none; } }
+                Mono { text: item.amount; accessible-role: none; }
+            }
+        }
+    }
+    if asset != "": ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 18px; alignment: start;
+            Card {
+                HorizontalLayout {
+                    padding: 14px; spacing: 10px;
+                    VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: chosen.symbol; font-weight: 600; } Muted { text: chosen.detail; overflow: elide; } }
+                    VerticalLayout { alignment: center; Mono { text: chosen.amount; horizontal-alignment: right; } Muted { text: chosen.usd; horizontal-alignment: right; } }
+                    VerticalLayout { alignment: center; Action { small: true; text: "Change"; clicked => { root.pick(""); } } }
+                }
+            }
+            to := Field { label: "To"; placeholder: "0x… or the name of an account or contact"; }
+            HorizontalLayout {
+                spacing: 10px;
+                Field { label: "Amount"; placeholder: "0.0"; mono: true; text <=> root.amount; horizontal-stretch: 1; accepted => { root.submit(to.text, root.amount); } }
+                VerticalLayout { alignment: end; Action { height: 42px; text: "Max"; clicked => { root.max(); } } }
+            }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: busy ? "Checking…" : "Review"; enabled: !busy && to.text != "" && amount != ""; clicked => { root.submit(to.text, root.amount); } }
+        }
+    }
+}
+
+export component ReviewPage inherits VerticalLayout {
+    in property <Review> review;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback approve(string, bool);
+    callback decline();
+    callback never();
+    callback set-fee(string, string, string);
+    property <bool> understood;
+    property <bool> fees;
+    changed review => { if (review.warnings.length == 0) { understood = false; } }
+    Header { title: "Review"; back-clicked => { root.go(Page.home); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 24px; padding-top: 16px; spacing: 16px; alignment: start;
+            HorizontalLayout {
+                Label { text: review.origin; font-weight: 600; font-size: 15px; horizontal-stretch: 1; overflow: elide; }
+                Muted { text: review.chain; }
+            }
+            Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; }
+            for warning in review.warnings: Notice { text: warning; }
+            if review.changes.length > 0: Card {
+                VerticalLayout {
+                    padding: 18px; spacing: 14px;
+                    Muted { text: "Expected changes"; }
+                    for change in review.changes: HorizontalLayout {
+                        spacing: 12px;
+                        Label { text: change.asset; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                        Mono { text: change.amount; font-size: 17px; color: change.incoming ? Theme.success : Theme.warning; }
+                    }
+                }
+            }
+            for line in review.lines: HorizontalLayout {
+                spacing: 16px;
+                Muted { text: line.label; width: 96px; vertical-alignment: top; }
+                Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; }
+            }
+            if review.body != "": Card {
+                VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; } }
+            }
+            for note in review.notes: Muted { text: note; wrap: word-wrap; }
+            if review.editable: Action { small: true; text: fees ? "Hide fee settings" : "Change the fee"; clicked => { fees = !fees; } }
+            if review.editable && fees: HorizontalLayout {
+                spacing: 8px;
+                max := Field { label: "Max (gwei)"; mono: true; text: review.max-fee; horizontal-stretch: 1; }
+                priority := Field { label: "Priority (gwei)"; mono: true; text: review.priority; horizontal-stretch: 1; }
+                gas := Field { label: "Gas limit"; mono: true; text: review.gas; horizontal-stretch: 1; }
+                VerticalLayout { alignment: end; Action { height: 42px; text: "Set"; clicked => { root.set-fee(max.text, priority.text, gas.text); } } }
+            }
+        }
+    }
+    Rectangle {
+        background: Theme.footer;
+        height: footer.preferred-height;
+        Divider { y: 0; }
+        footer := VerticalLayout {
+            padding: 20px; padding-top: 14px; padding-bottom: 16px; spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                Label { text: review.signer; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                if review.signer != review.signer-address: Mono { text: review.signer-address; color: Theme.muted; }
+            }
+            if review.fee != "": HorizontalLayout {
+                Muted { text: "Network fee, at most"; horizontal-stretch: 1; }
+                Mono { text: review.fee + (review.fee-usd != "" ? "  ·  " + review.fee-usd : ""); }
+            }
+            if review.warnings.length > 0 && !review.watch: Check { text: "I read the warnings and want to go on"; checked <=> understood; }
+            if review.locked && !review.access: password := Field { placeholder: "Password to unlock this account"; secret: true; text <=> root.password; accepted => { if (approve-button.enabled) { approve-button.clicked(); } } }
+            if message != "" || review.problem != "": Notice { text: message != "" ? message : review.problem; ink: Theme.danger; }
+            HorizontalLayout {
+                spacing: 10px; padding-top: 6px;
+                if review.access: Action { text: "Never"; ink: Theme.danger; clicked => { root.never(); } }
+                Action { text: "Decline"; ink: Theme.danger; horizontal-stretch: 1; enabled: !busy; clicked => { root.decline(); } }
+                approve-button := Action {
+                    text: busy ? "Working…" : review.locked && !review.access ? "Unlock and sign" : review.button; primary: true; horizontal-stretch: 2;
+                    enabled: !busy && !review.watch && review.problem == "" && (review.warnings.length == 0 || understood) && (!review.locked || review.access || root.password != "");
+                    clicked => { root.approve(root.password, understood); root.password = ""; }
+                }
+            }
+        }
+    }
+    property <string> password;
+}
+
+export component ActivityPage inherits VerticalLayout {
+    in property <[ActivityItem]> items;
+    in property <string> message;
+    callback go(Page);
+    callback link(string);
+    callback replace(string, bool);
+    Rectangle { height: 60px; Label { x: 20px; text: "Activity"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
+    if message != "": VerticalLayout { padding: 16px; Notice { text: message; ink: Theme.danger; } }
+    if items.length == 0: VerticalLayout { padding: 24px; Muted { text: "Transactions you send with this app appear here"; horizontal-alignment: center; } Rectangle {} }
+    if items.length > 0: ListView {
+        vertical-stretch: 1;
+        for item in items: Rectangle {
+            height: item.replaceable ? 112px : 72px;
+            VerticalLayout {
+                padding-left: 20px; padding-right: 20px; padding-top: 12px; spacing: 10px; alignment: start;
+                HorizontalLayout {
+                    spacing: 12px;
+                    VerticalLayout {
+                        horizontal-stretch: 1; spacing: 3px;
+                        Label { text: item.title; font-weight: 600; overflow: elide; }
+                        Muted { text: item.detail; overflow: elide; }
+                    }
+                    VerticalLayout {
+                        spacing: 3px;
+                        Label { text: item.state; horizontal-alignment: right; color: item.tone == 1 ? Theme.success : item.tone == 2 ? Theme.danger : Theme.warning; }
+                        if item.link != "": Text {
+                            text: "Explorer ↗"; color: link-area.has-hover ? Theme.focus : Theme.muted; font-size: 13px; horizontal-alignment: right;
+                            accessible-role: button; accessible-label: "Open in the explorer"; accessible-action-default => { root.link(item.link); }
+                            link-area := TouchArea { mouse-cursor: pointer; clicked => { root.link(item.link); } }
+                        }
+                    }
+                }
+                if item.replaceable: HorizontalLayout {
+                    spacing: 8px;
+                    Action { small: true; text: "Speed up"; clicked => { root.replace(item.id, false); } }
+                    Action { small: true; text: "Cancel it"; ink: Theme.danger; clicked => { root.replace(item.id, true); } }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+            Divider { y: parent.height - 1px; }
+        }
+    }
+    Tabs { page: Page.activity; go(page) => { root.go(page); } }
+}
+
+export component AppsPage inherits VerticalLayout {
+    in property <[AppItem]> apps;
+    in property <[Companion]> companions;
+    callback go(Page);
+    callback revoke(string);
+    callback unblock(string);
+    callback unpair(string);
+    Rectangle { height: 60px; Label { x: 20px; text: "Connected apps"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 12px; alignment: start;
+            if apps.length == 0: Muted { text: "No app can see this account"; }
+            for app in apps: HorizontalLayout {
+                spacing: 12px; height: 46px;
+                VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Label { text: app.name; overflow: elide; } Muted { text: app.detail; overflow: elide; color: app.blocked ? Theme.danger : Theme.muted; } }
+                VerticalLayout { alignment: center; Action { small: true; text: app.blocked ? "Unblock" : "Disconnect"; clicked => { if (app.blocked) { root.unblock(app.id); } else { root.revoke(app.id); } } } }
+            }
+            Divider {}
+            Label { text: "Browsers"; font-weight: 600; }
+            if companions.length == 0: Paragraph { text: "Install the Saf0o Companion extension in your browser. It asks to pair here."; }
+            for companion in companions: HorizontalLayout {
+                spacing: 12px; height: 40px;
+                Mono { text: companion.name; horizontal-stretch: 1; overflow: elide; }
+                VerticalLayout { alignment: center; Action { small: true; text: "Unpair"; ink: Theme.danger; clicked => { root.unpair(companion.id); } } }
+            }
+        }
+    }
+    Tabs { page: Page.apps; go(page) => { root.go(page); } }
+}
+
+export component SettingsPage inherits VerticalLayout {
+    in property <int> auto-lock;
+    in property <bool> auto-hide;
+    in property <bool> left;
+    in property <string> networks;
+    in property <string> version;
+    callback go(Page);
+    callback set-auto-lock(int);
+    callback set-auto-hide(bool);
+    callback set-left(bool);
+    Rectangle { height: 60px; Label { x: 20px; text: "Settings"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 20px; alignment: start;
+            VerticalLayout {
+                spacing: 10px;
+                Label { text: "Lock accounts after"; font-weight: 600; }
+                Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: root.auto-lock; chosen(i) => { root.set-auto-lock(i); } }
+                Paragraph {
+                    font-size: 13px; color: root.auto-lock == 5 ? Theme.warning : Theme.muted;
+                    text: root.auto-lock == 5 ? "Accounts stay unlocked until you lock them or quit, even while the computer sleeps." : "Accounts always lock when the screen locks or the computer sleeps.";
+                }
+            }
+            Divider {}
+            Toggle { text: "Hide when another window is used"; checked: auto-hide; toggled(on) => { root.set-auto-hide(on); } }
+            Toggle { text: "Open on the left side of the screen"; checked: left; toggled(on) => { root.set-left(on); } }
+            Divider {}
+            Action { text: "Networks: " + networks; clicked => { root.go(Page.networks); } }
+            Action { text: "Add a token"; clicked => { root.go(Page.token); } }
+            Muted { text: version; }
+        }
+    }
+    Tabs { page: Page.settings; go(page) => { root.go(page); } }
+}
+
+export component NetworksPage inherits VerticalLayout {
+    in property <[NetworkItem]> networks;
+    callback go(Page);
+    callback toggled(string, bool);
+    callback open(NetworkItem);
+    Header { title: "Networks"; back-clicked => { root.go(Page.settings); } }
+    ListView {
+        vertical-stretch: 1;
+        for network in networks: HorizontalLayout {
+            height: 60px; padding-left: 20px; padding-right: 20px; spacing: 14px;
+            Toggle { text: network.name; detail: network.detail; checked: network.on; horizontal-stretch: 1; toggled(on) => { root.toggled(network.id, on); } }
+            VerticalLayout { alignment: center; Action { small: true; text: "Nodes"; label: "Nodes of " + network.name; clicked => { root.open(network); } } }
+        }
+    }
+}
+
+export component NetworkPage inherits VerticalLayout {
+    in property <string> name;
+    in property <[EndpointItem]> endpoints;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback add(string);
+    callback toggled(string, bool);
+    callback remove(string);
+    Header { title: name; back-clicked => { root.go(Page.networks); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            Paragraph { text: "The first one that works is used. The others take over when it fails."; }
+            for endpoint in endpoints: HorizontalLayout {
+                spacing: 12px; height: 46px;
+                Toggle { text: endpoint.name; detail: endpoint.status; checked: endpoint.on; horizontal-stretch: 1; toggled(on) => { root.toggled(endpoint.id, on); } }
+                VerticalLayout { alignment: center; Action { small: true; text: "✕"; label: "Remove " + endpoint.name; clicked => { root.remove(endpoint.id); } } }
+            }
+            url := Field { label: "Add an RPC address"; placeholder: "https://…"; mono: true; accepted => { root.add(self.text); } }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { text: busy ? "Checking…" : "Add"; enabled: !busy && url.text != ""; clicked => { root.add(url.text); } }
+        }
+    }
+}
+
+export component TokenPage inherits VerticalLayout {
+    in property <[string]> networks;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback add(int, string);
+    Header { title: "Add a token"; back-clicked => { root.go(Page.settings); } }
+    VerticalLayout {
+        padding: 20px; spacing: 16px; alignment: start; vertical-stretch: 1;
+        Muted { text: "Network"; }
+        network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
+        address := Field { label: "Contract address"; placeholder: "0x…"; mono: true; }
+        if message != "": Notice { text: message; ink: Theme.danger; }
+        Action { primary: true; text: busy ? "Checking…" : "Add"; enabled: !busy && address.text != ""; clicked => { root.add(network.current-index, address.text); } }
+    }
+}
+
+export component WelcomePage inherits VerticalLayout {
+    in property <string> message;
+    in property <bool> busy;
+    callback import();
+    callback skip();
+    padding: 28px; spacing: 18px; alignment: center;
+    HorizontalLayout { alignment: center; Image { source: @image-url("../assets/icon.png"); width: 72px; height: 72px; accessible-role: none; } }
+    Label { text: "Bring your wallet along"; font-size: 23px; font-weight: 600; horizontal-alignment: center; }
+    Paragraph { text: "This copies your accounts, keys, networks and connected apps from the current Saf0o app. That app and its files stay as they are. Your passwords stay the same."; horizontal-alignment: center; }
+    if message != "": Notice { text: message; ink: Theme.danger; }
+    Action { primary: true; text: busy ? "Copying…" : "Copy my wallet"; enabled: !busy; clicked => { root.import(); } }
+    Action { text: "Start empty"; enabled: !busy; clicked => { root.skip(); } }
+}

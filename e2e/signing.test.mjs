@@ -3,17 +3,15 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, beforeEach, test } from 'node:test'
 
-const root = path.resolve(import.meta.dirname, '../..')
-const electron = createRequire(path.join(root, 'saf0o/package.json'))
+import { chain, electron, listen, pointAt, reset, until, word } from './node.mjs'
+
 const WebSocket = electron('ws')
-const { Transaction, verifyMessage, verifyTypedData, verifyAuthorization, keccak256 } = electron('ethers')
+const { Transaction, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
 
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
 const PASSWORD = 'correct-horse'
@@ -24,39 +22,7 @@ const AMBIRE = '0x5A7FC11397E9a8AD41BF10bf13F22B0a63f96f6d'
 const DELEGATED = '0xef0100' + AMBIRE.slice(2).toLowerCase()
 
 let directory, server, wallet, socket, account
-let chain, calls
 const waiting = new Map()
-
-// A tiny chain. Tests change it to make things go wrong.
-const reset = () => {
-  chain = { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null }
-  calls = []
-}
-const word = (value) => BigInt(value).toString(16).padStart(64, '0')
-const text = (value) => '0x' + word(32) + word(value.length) + Buffer.from(value).toString('hex').padEnd(64, '0')
-const answer = (method, params) => {
-  switch (method) {
-    case 'eth_chainId': return '0x1'
-    case 'eth_blockNumber': return '0x' + chain.block.toString(16)
-    case 'eth_getBalance': return '0x' + chain.balance.toString(16)
-    case 'eth_getTransactionCount': return '0x' + chain.nonce.toString(16)
-    case 'eth_getCode': return chain.code[params[0].toLowerCase()] ?? '0x'
-    case 'eth_feeHistory': return { oldestBlock: '0x1', baseFeePerGas: Array(3).fill('0x40'), gasUsedRatio: [0.5, 0.5], reward: [['0x3', '0x5'], ['0x3', '0x5']] }
-    case 'eth_estimateGas':
-      if (chain.estimate === 'fail') throw { code: 3, message: 'execution reverted: nope' }
-      return chain.estimate
-    case 'eth_call': return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
-    case 'eth_simulateV1':
-      if (!chain.simulate) throw { code: -32601, message: 'no such method' }
-      return [{ calls: params[0].blockStateCalls[0].calls.map(chain.simulate) }]
-    case 'eth_sendRawTransaction':
-      if (chain.refuse) throw { code: -32000, message: chain.refuse }
-      chain.mined.push(params[0])
-      return keccak256(params[0])
-    case 'eth_getTransactionReceipt': return chain.receipts[params[0]] ?? null
-    default: throw { code: -32601, message: method }
-  }
-}
 
 const start = async () => {
   const child = spawn(path.resolve(import.meta.dirname, '../target/debug/examples/headless'), [directory], { stdio: ['pipe', 'pipe', 'inherit'] })
@@ -69,15 +35,6 @@ const start = async () => {
     stop: () => new Promise((resolve) => (child.once('exit', resolve), child.stdin.end()))
   }
 }
-const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
-const until = async (read, accept = Boolean, tries = 200) => {
-  for (let i = 0; i < tries; i++) {
-    const value = await read()
-    if (accept(value)) return value
-    await pause(20)
-  }
-  assert.fail('timed out')
-}
 let next = 1
 const request = (method, params, extra) => {
   const id = next++
@@ -88,29 +45,12 @@ const review = () => until(() => wallet.command('review'))
 const receipt = (hash, status) => ({ transactionHash: hash, status, blockHash: '0x' + '0'.repeat(64), blockNumber: '0x65', gasUsed: '0x5208', effectiveGasPrice: '0x43', logs: [] })
 
 before(async () => {
-  reset()
   directory = await mkdtemp(path.join(tmpdir(), 'saf0o-e2e-'))
-  server = createServer(async (incoming, response) => {
-    let body = ''
-    for await (const chunk of incoming) body += chunk
-    const { id, method, params } = JSON.parse(body)
-    calls.push(method)
-    try {
-      response.end(JSON.stringify({ id, jsonrpc: '2.0', result: answer(method, params) }))
-    } catch (error) {
-      response.end(JSON.stringify({ id, jsonrpc: '2.0', error }))
-    }
-  }).listen(0, '127.0.0.1')
-  await new Promise((resolve) => server.once('listening', resolve))
+  server = await listen()
   wallet = await start()
   await wallet.stop()
   const file = path.join(directory, 'state.json')
-  const state = JSON.parse(await readFile(file))
-  for (const [id, network] of Object.entries(state.networks.ethereum)) {
-    network.on = id === '1'
-    network.connection.endpoints = [{ id: 'a', on: true, current: 'custom', custom: `http://127.0.0.1:${server.address().port}` }]
-  }
-  await writeFile(file, JSON.stringify(state))
+  await writeFile(file, JSON.stringify(pointAt(JSON.parse(await readFile(file)), server)))
   wallet = await start()
   account = await wallet.command(`import-key ${KEY} ${PASSWORD}`)
   socket = new WebSocket(`ws://127.0.0.1:${wallet.port}/`, { headers: { origin: PAGE } })

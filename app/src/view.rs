@@ -1,0 +1,504 @@
+//! Turns the wallet's state into what the screens show. Nothing here changes the wallet.
+
+use alloy_primitives::{Address, U256};
+use saf0o_core::{
+    Wallet,
+    abi::Action,
+    accounts::can_sign,
+    assets::{Holding, format_units},
+    chains::Status,
+    history::{Record, State, paid_fee},
+    now_ms,
+    operation::{Mode, Operation, short},
+    requests::{Kind, Pending},
+    state::Main,
+};
+use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+
+use crate::{
+    AccountItem, ActivityItem, App, AppItem, AssetItem, Change, Companion, EndpointItem, Line, NetworkItem, Page,
+    RequestItem, Review,
+};
+
+pub const AUTO_LOCK: [&str; 6] = ["system", "5", "15", "60", "240", "never"];
+
+fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
+    ModelRc::new(items.into_iter().collect::<VecModel<T>>())
+}
+
+pub fn usd(value: f64) -> SharedString {
+    let text = match value {
+        _ if value > 0.0 && value < 0.01 => return "< $0.01".into(),
+        _ if value >= 1e15 => return "—".into(),
+        _ => format!("{value:.2}"),
+    };
+    let (whole, cents) = text.split_once('.').unwrap_or((&text, "00"));
+    let mut grouped = String::new();
+    for (index, digit) in whole.chars().enumerate() {
+        if index > 0 && (whole.len() - index).is_multiple_of(3) {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    format!("${grouped}.{cents}").into()
+}
+
+/// At most `digits` decimals, cut and never rounded up. A tiny amount does not look like zero.
+pub fn amount(value: U256, decimals: u8, digits: usize) -> String {
+    let text = format_units(value, decimals);
+    let Some((whole, part)) = text.split_once('.') else { return text };
+    let part = part.get(..digits).unwrap_or(part).trim_end_matches('0');
+    match part {
+        "" if whole == "0" => format!("< 0.{}1", "0".repeat(digits.saturating_sub(1))),
+        "" => whole.into(),
+        part => format!("{whole}.{part}"),
+    }
+}
+
+fn chain_name(main: &Main, chain: u64) -> String {
+    main.chain(chain).map_or_else(|| format!("Network {chain}"), |chain| chain.name.clone())
+}
+
+fn coin(main: &Main, chain: u64) -> (String, u8) {
+    let currency = main.networks_meta.ethereum.get(&chain.to_string()).map(|meta| &meta["nativeCurrency"]);
+    let symbol = currency.and_then(|currency| currency["symbol"].as_str()).unwrap_or("ETH");
+    let decimals = currency.and_then(|currency| currency["decimals"].as_u64()).unwrap_or(18);
+    (symbol.into(), decimals.try_into().unwrap_or(18))
+}
+
+fn coin_price(main: &Main, account: &str, chain: u64) -> Option<f64> {
+    let holdings = main.holdings.get(&account.to_lowercase())?;
+    holdings.iter().find(|holding| holding.chain == chain && holding.token.is_none())?.price
+}
+
+fn fee_text(main: &Main, account: &str, chain: u64, fee: U256) -> (String, SharedString) {
+    let (symbol, decimals) = coin(main, chain);
+    let value = format_units(fee, decimals).parse::<f64>().unwrap_or_default();
+    let price = coin_price(main, account, chain).map(|price| usd(price * value)).unwrap_or_default();
+    (format!("{} {symbol}", amount(fee, decimals, 8)), price)
+}
+
+/// A name when the user gave one, and always the address itself.
+fn party(main: &Main, address: Address) -> String {
+    main.name_of(address).map_or_else(|| address.to_string(), |name| format!("{name}\n{address}"))
+}
+
+fn token_amount(operation: &Operation, token: Address, value: U256) -> String {
+    match operation.tokens.get(&token) {
+        Some(info) => format!("{} {}", amount(value, info.decimals, 8), info.symbol),
+        None => format!("{value} units of {}", short(token)),
+    }
+}
+
+pub fn title(main: &Main, operation: &Operation) -> String {
+    let name = |address: Address| main.name_of(address).map_or_else(|| short(address), str::to_owned);
+    let (symbol, decimals) = coin(main, operation.chain);
+    let [call] = operation.calls.as_slice() else {
+        return match operation.mode {
+            Mode::Downgrade => "Make this a plain account again".into(),
+            Mode::Direct => format!("{} transactions, one after the other", operation.calls.len()),
+            _ => format!("{} calls in one transaction", operation.calls.len()),
+        };
+    };
+    if operation.replaces.is_some() && call.to == Some(operation.sender) && call.data.is_empty() {
+        return "Cancel a pending transaction".into();
+    }
+    match (Action::decode(call), call.to) {
+        (Some(Action::Transfer { token, to, amount, .. }), _) => {
+            format!("Send {} to {}", token_amount(operation, token, amount), name(to))
+        }
+        (Some(Action::Approve { token, spender, amount, .. }), _) => {
+            let symbol = operation.tokens.get(&token).map_or_else(|| short(token), |token| token.symbol.clone());
+            match amount.is_zero() {
+                true => format!("Stop {} from using {symbol}", name(spender)),
+                false => format!("Let {} use your {symbol}", name(spender)),
+            }
+        }
+        (Some(Action::ApproveAll { operator, collection }), _) => {
+            format!("Let {} use everything in {}", name(operator), name(collection))
+        }
+        (Some(Action::RevokeAll { operator, collection }), _) => {
+            format!("Stop {} from using {}", name(operator), name(collection))
+        }
+        (None, None) => "Create a contract".into(),
+        (None, Some(to)) if call.data.is_empty() => {
+            format!("Send {} {symbol} to {}", amount(call.value, decimals, 8), name(to))
+        }
+        (None, Some(to)) => format!("Call the contract {}", name(to)),
+    }
+}
+
+fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
+    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
+    let (symbol, decimals) = coin(main, operation.chain);
+    let mut lines = Vec::new();
+    let mut body = String::new();
+    for (index, (call, action)) in operation.actions().enumerate() {
+        if operation.calls.len() > 1 {
+            lines.push(line("Call", format!("{} of {}", index + 1, operation.calls.len()), false));
+        }
+        if !call.value.is_zero() {
+            lines.push(line("Amount", format!("{} {symbol}", format_units(call.value, decimals)), true));
+        }
+        match &action {
+            Some(Action::Transfer { token, from, to, amount }) => {
+                lines.push(line("Amount", token_amount(operation, *token, *amount), true));
+                lines.extend(from.map(|from| line("From", party(main, from), true)));
+                lines.push(line("To", party(main, *to), true));
+                lines.push(line("Token", party(main, *token), true));
+            }
+            Some(Action::Approve { token, spender, amount, .. }) => {
+                let limit = match saf0o_core::abi::is_unlimited(*amount) {
+                    true => "Unlimited".into(),
+                    false => token_amount(operation, *token, *amount),
+                };
+                lines.push(line("Allowed", party(main, *spender), true));
+                lines.push(line("Limit", limit, true));
+                lines.push(line("Token", party(main, *token), true));
+            }
+            _ => lines.push(line("To", call.to.map_or("New contract".into(), |to| party(main, to)), true)),
+        }
+        if !call.data.is_empty() && action.is_none() {
+            let data = call.data.to_string();
+            let shown = data.get(..1200).map_or(data.clone(), |start| format!("{start}…"));
+            body.push_str(&format!("{shown}\n({} bytes)\n", call.data.len()));
+        }
+    }
+    if operation.sender != operation.account {
+        lines.push(line("Paid by", party(main, operation.sender), true));
+    }
+    if let Some(nonce) = operation.nonce {
+        lines.push(line("Nonce", nonce.to_string(), true));
+    }
+    (lines, body.trim_end().into())
+}
+
+fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
+    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
+    let mut view = Review {
+        id: request.id.as_str().into(),
+        origin: request.origin.as_str().into(),
+        chain: chain_name(main, request.chain).into(),
+        ..Review::default()
+    };
+    let mut signer: Option<Address> = request.account.parse().ok();
+    match &request.kind {
+        Kind::Access(permission) => {
+            let chains = permission.chains().map(|chain| chain_name(main, chain)).collect::<Vec<_>>().join(", ");
+            (view.title, view.button) = ("Connect to this account?".into(), "Connect".into());
+            view.access = true;
+            view.chain = Default::default();
+            view.lines = model([
+                line(
+                    "The app can",
+                    "See this account's address and ask you to sign. You approve each signature.".into(),
+                    false,
+                ),
+                line("Networks", chains, false),
+                line("For", "30 days".into(), false),
+            ]);
+        }
+        Kind::AddChain(chain) => {
+            (view.title, view.button) = (format!("Add the network {}?", chain.chain_name).into(), "Add".into());
+            view.access = true;
+            view.lines = model([
+                line("Network id", chain.id.to_string(), true),
+                line("Coin", chain.native_currency.symbol.clone(), false),
+                line("Node", chain.rpc_urls.first().cloned().unwrap_or_default(), true),
+                line("Explorer", chain.block_explorer_urls.first().cloned().unwrap_or_default(), true),
+            ]);
+        }
+        Kind::Message(message) => {
+            (view.title, view.button, view.signs) = ("Sign a message".into(), "Sign".into(), true);
+            view.body =
+                message.text.clone().unwrap_or_else(|| alloy_primitives::hex::encode_prefixed(&message.bytes)).into();
+            view.warnings = model(message.warnings.iter().map(SharedString::from));
+        }
+        Kind::TypedData(typed) => {
+            let data = &typed.typed.data;
+            let kind = data["primaryType"].as_str().unwrap_or("data");
+            (view.title, view.button, view.signs) = (format!("Sign: {kind}").into(), "Sign".into(), true);
+            if let Some(name) = data["domain"]["name"].as_str() {
+                view.lines = model([line("For", name.into(), false)]);
+            }
+            let shown = if data["message"].is_null() { data } else { &data["message"] };
+            view.body = serde_json::to_string_pretty(shown).unwrap_or_default().into();
+            view.warnings = model(typed.warnings.iter().map(SharedString::from));
+        }
+        Kind::Operation(operation) => {
+            let (lines, body) = operation_lines(main, operation);
+            signer = Some(operation.sender);
+            view.title = title(main, operation).into();
+            view.button = if operation.warnings.is_empty() { "Sign and send" } else { "Sign anyway" }.into();
+            (view.signs, view.editable) = (true, true);
+            (view.lines, view.body) = (model(lines), body.into());
+            view.changes = model(operation.changes.iter().map(|change| {
+                let (symbol, decimals) = match change.token {
+                    None => coin(main, operation.chain),
+                    Some(token) => operation
+                        .tokens
+                        .get(&token)
+                        .map_or_else(|| (short(token), 0), |token| (token.symbol.clone(), token.decimals)),
+                };
+                let sign = if change.gain { "+" } else { "−" };
+                Change {
+                    asset: change.item.map_or(symbol.clone(), |item| format!("{symbol} #{item}")).into(),
+                    amount: format!("{sign} {}", amount(change.amount, decimals, 6)).into(),
+                    incoming: change.gain,
+                }
+            }));
+            view.warnings = model(operation.warnings.iter().map(SharedString::from));
+            view.notes = model(operation.notes.iter().map(SharedString::from));
+            let (fee, price) = fee_text(main, &request.account, operation.chain, operation.max_fee());
+            (view.fee, view.fee_usd) = (fee.into(), price);
+            view.problem = operation.problem().unwrap_or_default().into();
+            view.max_fee = format_units(operation.fees.max, 9).into();
+            view.priority = operation.fees.priority.map(|fee| format_units(fee, 9)).unwrap_or_default().into();
+            view.gas = operation.gas_limits.iter().map(u64::to_string).collect::<Vec<_>>().join(", ").into();
+        }
+    }
+    if let Some(signer) = signer {
+        view.signer = main.name_of(signer).map_or_else(|| short(signer), str::to_owned).into();
+        view.signer_address = short(signer).into();
+        view.watch = view.signs && !wallet.signers.contains(signer);
+        view.locked = view.signs && !view.watch && signer_of(wallet, signer).is_some_and(|(_, locked)| locked);
+        if view.watch {
+            view.problem = "This account is only watched, so it cannot sign".into();
+        }
+    }
+    view
+}
+
+/// Id of the signer that holds an address, and whether it is locked. An unlocked one comes first.
+pub fn signer_of(wallet: &Wallet, address: Address) -> Option<(String, bool)> {
+    let mut signers = wallet.signers.list();
+    signers.sort_by_key(|signer| signer.locked);
+    let holds = |addresses: &[String]| addresses.iter().any(|text| text.parse() == Ok(address));
+    signers.into_iter().find(|signer| holds(&signer.addresses)).map(|signer| (signer.id, signer.locked))
+}
+
+fn ago(then: u64) -> String {
+    match now_ms().saturating_sub(then) / 60_000 {
+        0 => "just now".into(),
+        minutes @ 1..60 => format!("{minutes} min ago"),
+        minutes @ 60..2880 => format!("{} h ago", minutes / 60),
+        minutes => format!("{} days ago", minutes / 1440),
+    }
+}
+
+fn activity(main: &Main, record: &Record) -> ActivityItem {
+    let chain = record.operation.chain;
+    let (state, tone) = match record.state {
+        State::Pending => ("Pending", 0),
+        State::Confirmed => ("Done", 1),
+        State::Failed => ("Failed", 2),
+        State::Replaced => ("Replaced", 0),
+        State::Lost => ("Not sent", 2),
+    };
+    let explorer = main.chain(chain).map(|chain| chain.explorer.trim_end_matches('/')).unwrap_or_default();
+    let link = match record.sent.last() {
+        Some(sent) if explorer.starts_with("https://") => format!("{explorer}/tx/{}", sent.hash),
+        _ => String::new(),
+    };
+    let error = record.sent.iter().find_map(|sent| sent.error.clone().filter(|_| !sent.accepted));
+    let fee = paid_fee(record).map(|fee| fee_text(main, "", chain, fee).0);
+    let mut detail = vec![chain_name(main, chain), ago(record.created_at)];
+    detail.extend(fee.map(|fee| format!("fee {fee}")).or(error));
+    ActivityItem {
+        id: record.id.as_str().into(),
+        title: title(main, &record.operation).into(),
+        detail: detail.join(" · ").into(),
+        state: state.into(),
+        fee: Default::default(),
+        link: link.into(),
+        pending: record.state == State::Pending,
+        replaceable: record.state == State::Pending && record.sent.len() == 1 && !record.operation.mode.sets_code(),
+        tone,
+    }
+}
+
+pub fn asset_key(holding: &Holding) -> String {
+    format!("{}:{}", holding.chain, holding.token.map(|token| token.to_string()).unwrap_or_default())
+}
+
+fn asset(main: &Main, holding: &Holding) -> AssetItem {
+    AssetItem {
+        key: asset_key(holding).into(),
+        symbol: holding.symbol.as_str().into(),
+        detail: format!("{} · {}", holding.name, chain_name(main, holding.chain)).into(),
+        amount: amount(holding.balance, holding.decimals, 6).into(),
+        usd: holding.usd().map(usd).unwrap_or_default(),
+        price: holding.price.map(usd).unwrap_or_default(),
+    }
+}
+
+fn account(wallet: &Wallet, main: &Main, id: &str) -> Option<AccountItem> {
+    let stored = main.accounts.get(id)?;
+    let address: Address = stored["address"].as_str()?.parse().ok()?;
+    let signer = signer_of(wallet, address);
+    let kind = match (stored["lastSignerType"].as_str(), &signer) {
+        (Some("seed"), Some(_)) => "Phrase",
+        (_, Some(_)) => "Key",
+        (Some("ledger"), _) => "Ledger",
+        (Some("trezor"), _) => "Trezor",
+        _ => "Watching",
+    };
+    let total: f64 = main.holdings.get(id).into_iter().flatten().filter_map(Holding::usd).sum();
+    Some(AccountItem {
+        id: address.to_string().into(),
+        name: stored["name"].as_str().filter(|name| !name.is_empty()).unwrap_or("Account").into(),
+        address: short(address).into(),
+        kind: kind.into(),
+        total: usd(total),
+        selected: stored["active"] == true,
+        locked: signer.as_ref().is_some_and(|(_, locked)| *locked),
+        can_sign: can_sign(wallet, id),
+        signer: signer.map(|(id, _)| id).unwrap_or_default().into(),
+        last: wallet.is_last_of_signer(id).is_some(),
+    })
+}
+
+fn apps(main: &Main, account: &str) -> Vec<AppItem> {
+    let mut apps: Vec<AppItem> = Vec::new();
+    for (id, permission) in main.permissions.get(account).into_iter().flatten() {
+        let left = permission.expires_at().saturating_sub(now_ms()) / 86_400_000;
+        let detail = if permission.expires_at() <= now_ms() { "Expired".into() } else { format!("{left} days left") };
+        apps.push(AppItem {
+            id: id.into(),
+            name: permission.origin.as_str().into(),
+            detail: detail.into(),
+            blocked: false,
+        });
+    }
+    for id in main.blocked_apps.get(account).into_iter().flat_map(|apps| apps.keys()) {
+        let name = main.origins.get(id).map_or("An app", |origin| &origin.name);
+        apps.push(AppItem { id: id.into(), name: name.into(), detail: "Blocked".into(), blocked: true });
+    }
+    apps.sort_by(|a, b| a.name.cmp(&b.name));
+    apps
+}
+
+/// The host of an RPC URL. The rest can hold an API key, which must not appear on screen.
+fn host(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
+    rest.split(['/', '?', '#']).next().and_then(|host| host.rsplit('@').next()).unwrap_or_default().into()
+}
+
+/// Updates every screen from the wallet.
+pub fn refresh(app: &App, wallet: &Wallet) {
+    let requests = wallet.requests.list();
+    // Read the lists the closure needs first: the wallet's lock must not be taken twice.
+    let main = wallet.read(Main::clone);
+    let selected = main.current_account().unwrap_or_default();
+    let mut accounts: Vec<_> = main.accounts.keys().filter_map(|id| account(wallet, &main, id)).collect();
+    accounts.sort_by(|a, b| a.name.cmp(&b.name));
+    app.set_account(accounts.iter().find(|account| account.selected).cloned().unwrap_or_default());
+    if let Some(managed) = accounts.iter().find(|account| account.id == app.get_managed().id) {
+        app.set_managed(managed.clone());
+    }
+    app.set_accounts(model(accounts));
+
+    let mut holdings: Vec<&Holding> = main.holdings.get(&selected).into_iter().flatten().collect();
+    holdings.retain(|holding| main.chain(holding.chain).is_some_and(|chain| chain.on));
+    let worth = |holding: &Holding| holding.usd().unwrap_or(-1.0);
+    holdings.sort_by(|a, b| worth(b).total_cmp(&worth(a)).then_with(|| a.symbol.cmp(&b.symbol)));
+    app.set_assets(model(holdings.iter().map(|holding| asset(&main, holding))));
+    let chosen = holdings.iter().find(|holding| app.get_asset() == asset_key(holding).as_str());
+    app.set_chosen(chosen.map(|holding| asset(&main, holding)).unwrap_or_default());
+
+    let heading = |request: &Pending| RequestItem {
+        id: request.id.as_str().into(),
+        title: review(wallet, &main, request).title,
+        origin: request.origin.as_str().into(),
+    };
+    app.set_requests(model(requests.iter().map(heading)));
+    if app.get_page() == Page::Review {
+        match requests.iter().find(|request| app.get_review().id == request.id.as_str()) {
+            Some(request) => app.set_review(review(wallet, &main, request)),
+            None => app.set_page(Page::Home),
+        }
+    }
+
+    let mut records: Vec<&Record> = main
+        .history
+        .values()
+        .filter(|record| format!("{:?}", record.operation.account).eq_ignore_ascii_case(&selected))
+        .collect();
+    records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
+    app.set_activity(model(records.into_iter().map(|record| activity(&main, record))));
+    app.set_apps(model(apps(&main, &selected)));
+    app.set_companions(model(
+        main.extension_credentials
+            .keys()
+            .map(|id| Companion { id: id.into(), name: id.get(..23).unwrap_or(id).into() }),
+    ));
+
+    let mut chains: Vec<_> = main.networks.ethereum.values().collect();
+    chains.sort_by_key(|chain| (!chain.on, chain.id));
+    let network = |chain: &&saf0o_core::state::Chain| NetworkItem {
+        id: chain.id.to_string().into(),
+        name: chain.name.as_str().into(),
+        detail: match (chain.on, wallet.chains.is_connected(chain.id)) {
+            (false, _) => "Off",
+            (_, true) => "Connected",
+            _ => "No connection",
+        }
+        .into(),
+        on: chain.on,
+    };
+    app.set_networks(model(chains.iter().map(network)));
+    app.set_network_names(model(main.enabled_chains().iter().map(|chain| SharedString::from(&chain.name))));
+    if let Ok(id) = app.get_network().id.parse::<u64>() {
+        let endpoints = main.chain(id).map(|chain| chain.connection.endpoints.clone()).unwrap_or_default();
+        app.set_endpoints(model(endpoints.iter().map(|endpoint| {
+            EndpointItem {
+                id: endpoint.id.as_str().into(),
+                name: if endpoint.current == "custom" { host(&endpoint.custom) } else { endpoint.current.clone() }
+                    .into(),
+                status: match wallet.chains.endpoint_status(id, &endpoint.id) {
+                    _ if !endpoint.on => "Off",
+                    Status::Off => "Network off",
+                    Status::Standby => "Ready to take over",
+                    Status::Connecting => "No connection",
+                    Status::Connected => "In use",
+                }
+                .into(),
+                on: endpoint.on,
+            }
+        })));
+    }
+
+    app.set_unlocked(wallet.signers.list().iter().any(|signer| !signer.locked));
+    let lock = main.rest.get("hotSignerAutoLock").map(|value| value.as_str().map_or(value.to_string(), str::to_owned));
+    app.set_auto_lock(AUTO_LOCK.iter().position(|option| Some(*option) == lock.as_deref()).unwrap_or(0) as i32);
+    app.set_auto_hide(main.rest.get("autohide").is_some_and(|value| value == true));
+    app.set_left(main.rest.get("glideSide").is_some_and(|side| side == "left"));
+    let candidate = wallet.pairing_candidate();
+    app.set_pairing_browser(candidate.as_ref().map(|candidate| candidate.browser).unwrap_or_default().into());
+    app.set_pairing_code(candidate.map(|candidate| candidate.code).unwrap_or_default().into());
+    app.window().request_redraw();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_are_never_shown_larger_than_they_are() {
+        let units = |value: u64| U256::from(value);
+        assert_eq!(amount(units(1_999_999), 6, 2), "1.99");
+        assert_eq!(amount(units(1), 6, 2), "< 0.01");
+        assert_eq!(amount(units(0), 6, 2), "0");
+        assert_eq!(amount(units(2_000_001), 6, 2), "2");
+        assert_eq!(
+            (usd(1234567.891), usd(0.0), usd(0.001)),
+            ("$1,234,567.89".into(), "$0.00".into(), "< $0.01".into())
+        );
+    }
+
+    #[test]
+    fn api_keys_in_node_addresses_stay_hidden() {
+        assert_eq!(host("https://eth.example/v2/secret?key=1"), "eth.example");
+        assert_eq!(host("wss://user:secret@node.example:8546"), "node.example:8546");
+    }
+}

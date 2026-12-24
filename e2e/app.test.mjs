@@ -1,0 +1,97 @@
+// The real app on a virtual screen, used with mouse and keyboard. Build it first with scripts/pictures.sh or cargo.
+// Needs Xvfb and xdotool, and port 1248 must be free.
+import assert from 'node:assert/strict'
+import { execFileSync, spawn } from 'node:child_process'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import path from 'node:path'
+import { after, before, test } from 'node:test'
+
+import { chain, electron, listen, pause, pointAt, until } from './node.mjs'
+
+const WebSocket = electron('ws')
+const { Transaction, verifyMessage } = electron('ethers')
+const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
+const PASSWORD = 'correct-horse'
+const DISPLAY = ':87'
+const target = (name) => path.resolve(import.meta.dirname, '../target/debug', name)
+const env = { ...process.env, DISPLAY, WAYLAND_DISPLAY: '' }
+
+let directory, server, screen, app, socket, account, window
+const waiting = new Map()
+const xdo = (...words) => execFileSync('xdotool', words, { env }).toString().trim()
+const click = async (x, y) => {
+  xdo('mousemove', '--window', window, x, y)
+  await pause(60)
+  xdo('click', '1')
+  await pause(250)
+}
+let next = 1
+const request = (method, params) => {
+  const id = next++
+  socket.send(JSON.stringify({ id, jsonrpc: '2.0', method, params }))
+  return new Promise((resolve) => waiting.set(id, resolve))
+}
+// The main button of a review, in a 425 by 900 window.
+const APPROVE = [320, 861]
+
+before(async () => {
+  directory = await mkdtemp(path.join(tmpdir(), 'saf0o-app-'))
+  server = await listen()
+  account = execFileSync(target('examples/headless'), [directory], { input: `import-key ${KEY} ${PASSWORD}\nsave\n` }).toString()
+  account = JSON.parse(account.split('\n')[1])
+  const file = path.join(directory, 'state.json')
+  await writeFile(file, JSON.stringify(pointAt(JSON.parse(await readFile(file)), server)))
+  screen = spawn('Xvfb', [DISPLAY, '-screen', '0', '1280x1000x24'], { stdio: 'ignore' })
+  await pause(500)
+  app = spawn(target('saf0o-native'), [directory, path.join(directory, 'none')], { env, stdio: 'ignore' })
+  window = await until(() => {
+    try {
+      return xdo('search', '--name', '^Saf0o$').split('\n')[0]
+    } catch {
+      return null
+    }
+  })
+  xdo('windowsize', window, 425, 900)
+  xdo('windowfocus', window)
+  socket = new WebSocket('ws://127.0.0.1:1248/', { headers: { origin: 'https://app.example' } })
+  socket.on('message', (data) => {
+    const reply = JSON.parse(data)
+    waiting.get(reply.id)?.(reply)
+  })
+  await new Promise((resolve, reject) => socket.once('open', resolve).once('error', reject))
+  await until(async () => (await request('eth_blockNumber')).result)
+})
+after(async () => {
+  socket?.close()
+  app?.kill()
+  await pause(200)
+  screen?.kill()
+  server?.close()
+  await rm(directory, { recursive: true })
+})
+
+test('connect, unlock and sign, then send', { timeout: 15000 }, async () => {
+  const access = request('eth_requestAccounts')
+  await pause(800)
+  await click(...APPROVE)
+  assert.deepEqual((await access).result, [account])
+
+  const message = request('personal_sign', ['hello', account])
+  await pause(800)
+  // The account is locked, so there is a password field above the buttons.
+  await click(200, 806)
+  xdo('type', 'wrong-password')
+  await click(...APPROVE)
+  await pause(1500)
+  // The error moved the field up.
+  await click(200, 757)
+  xdo('type', PASSWORD)
+  await click(...APPROVE)
+  assert.equal(verifyMessage('hello', (await message).result).toLowerCase(), account)
+
+  const sent = request('eth_sendTransaction', [{ to: '0x' + '22'.repeat(20), value: '0x5' }])
+  await pause(800)
+  await click(...APPROVE)
+  assert.equal(Transaction.from(chain.mined[0]).hash, (await sent).result)
+})

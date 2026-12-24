@@ -91,6 +91,15 @@ impl Permission {
         }
     }
 
+    pub fn expires_at(&self) -> u64 {
+        self.caveats[0].value.expires_at
+    }
+
+    pub fn chains(&self) -> impl Iterator<Item = u64> {
+        let parse = |chain: &String| u64::from_str_radix(chain.trim_start_matches("0x"), 16).ok();
+        self.caveats[0].value.chains.iter().filter_map(parse)
+    }
+
     pub fn covers(&self, account: &str, origin_id: &str, method: &str, chain: Option<u64>, now: u64) -> bool {
         let [Caveat { r#type, value: scope }] = &self.caveats;
         self.version == 1

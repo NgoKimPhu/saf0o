@@ -231,6 +231,20 @@ impl Wallet {
         futures_util::future::join_all(chains.into_iter().map(refresh)).await;
     }
 
+    /// The part of a balance that can be sent: enough stays for the fee, also when the price rises a little.
+    pub async fn max_native(&self, chain: u64, balance: U256) -> RpcResult<U256> {
+        let price = self.chains.fees(chain).await?.max;
+        let mut fee = price.saturating_mul(U256::from(31_500));
+        if crate::gas::has_data_fee(chain) {
+            fee = fee.saturating_mul(U256::from(3));
+        }
+        let left = balance.saturating_sub(fee.saturating_mul(U256::from(6)) / U256::from(5));
+        if left.is_zero() {
+            return Err(crate::rpc::RpcError::new(-32000, "The balance does not cover the network fee"));
+        }
+        Ok(left)
+    }
+
     /// Asks DefiLlama, then GeckoTerminal for what is missing. Only token addresses leave the computer, never
     /// the account.
     pub async fn refresh_prices(&self) {

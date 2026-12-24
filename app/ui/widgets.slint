@@ -1,0 +1,221 @@
+// Values copied from saf0o resources/base.styl.
+export global Theme {
+    out property <color> bg: #08090c;
+    out property <color> card: #0c0e14;
+    out property <color> footer: #0d1019;
+    out property <color> border: #262d38;
+    out property <color> hover: #ffffff0d;
+    out property <color> selected: #0a2620;
+    out property <color> text: #f0f6f6;
+    out property <color> text-2: #cdd6d8;
+    out property <color> muted: #87939a;
+    out property <color> inverse: #0b0f12;
+    out property <color> accent: #00a880;
+    out property <color> accent-hover: #14bf95;
+    out property <color> danger: #df8377;
+    out property <color> warning: #ddb467;
+    out property <color> success: #8fb687;
+    out property <color> focus: #3fd1ad;
+    out property <string> mono: "Saf0o Mono";
+}
+
+export component Label inherits Text {
+    color: Theme.text;
+    font-size: 14px;
+    vertical-alignment: center;
+}
+
+export component Muted inherits Label { color: Theme.muted; font-size: 13px; }
+export component Mono inherits Label { font-family: Theme.mono; font-size: 13px; }
+export component Paragraph inherits Text { color: Theme.text-2; font-size: 14px; wrap: word-wrap; }
+export component Divider inherits Rectangle { height: 1px; background: Theme.border; }
+
+// Mouse, keyboard and screen reader handling shared by everything the user can press.
+export component Pressable inherits Rectangle {
+    in property <string> label;
+    in property <bool> enabled: true;
+    out property <bool> hovered: touch.has-hover && enabled;
+    out property <bool> focused: focus.has-focus;
+    callback clicked();
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.clicked(); } }
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(e) => {
+            if (e.text == Key.Return || e.text == Key.Space) { root.clicked(); return accept; }
+            reject
+        }
+        touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
+    }
+    @children
+}
+
+export component Action inherits Pressable {
+    in property <string> text;
+    in property <bool> primary;
+    in property <bool> small;
+    in property <color> ink: Theme.text;
+    label: root.text;
+    height: small ? 34px : 46px;
+    min-width: caption.preferred-width + (small ? 24px : 32px);
+    border-radius: 6px;
+    border-width: self.focused ? 2px : 1px;
+    border-color: self.focused ? Theme.focus : primary && root.enabled ? Theme.accent-hover : Theme.border;
+    background: primary && root.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : (self.hovered ? #1a2029 : #12161d);
+    caption := Label {
+        text: root.text;
+        color: !root.enabled ? #5b656d : primary ? Theme.inverse : root.ink;
+        font-size: small ? 13px : 14px;
+        font-weight: 600;
+        horizontal-alignment: center;
+        accessible-role: none;
+    }
+}
+
+export component Header inherits Rectangle {
+    in property <string> title;
+    callback back-clicked();
+    height: 60px;
+    HorizontalLayout {
+        padding-left: 16px; padding-right: 16px; spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Action { width: 40px; small: true; text: "←"; label: "Back"; clicked => { root.back-clicked(); } }
+        }
+        Label { text: root.title; font-size: 17px; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+        @children
+    }
+    Divider { y: parent.height - 1px; }
+}
+
+export component Field inherits VerticalLayout {
+    in property <string> label;
+    in property <string> placeholder;
+    in property <bool> secret;
+    in property <bool> mono;
+    in property <bool> multiline;
+    in-out property <string> text <=> input.text;
+    callback accepted();
+    callback edited();
+    public function grab() { input.focus(); }
+    spacing: 6px;
+    alignment: start;
+    if label != "": Muted { text: label; accessible-role: none; }
+    Rectangle {
+        height: multiline ? 92px : 42px;
+        border-radius: 6px;
+        border-width: input.has-focus ? 2px : 1px;
+        border-color: input.has-focus ? Theme.focus : Theme.border;
+        background: Theme.card;
+        clip: true;
+        TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+        Muted {
+            x: 12px; y: multiline ? 12px : 0;
+            height: multiline ? self.preferred-height : parent.height;
+            width: parent.width - 24px;
+            visible: input.text == "" && !input.has-focus;
+            text: placeholder; overflow: elide; accessible-role: none;
+        }
+        input := TextInput {
+            x: 12px; y: multiline ? 12px : 0;
+            width: parent.width - 24px;
+            height: multiline ? parent.height - 24px : parent.height;
+            color: Theme.text; font-size: 14px;
+            font-family: mono ? Theme.mono : "Saf0o Sans";
+            selection-background-color: Theme.accent;
+            vertical-alignment: multiline ? top : center;
+            single-line: !multiline;
+            wrap: multiline ? word-wrap : no-wrap;
+            input-type: secret ? InputType.password : InputType.text;
+            accessible-role: text-input;
+            accessible-label: root.label != "" ? root.label : root.placeholder;
+            accepted => { root.accepted(); }
+            edited => { root.edited(); }
+        }
+    }
+}
+
+export component Toggle inherits HorizontalLayout {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> checked;
+    callback toggled(bool);
+    spacing: 12px;
+    VerticalLayout {
+        horizontal-stretch: 1; alignment: center; spacing: 2px;
+        Label { text: root.text; overflow: elide; accessible-role: none; }
+        if detail != "": Muted { text: detail; overflow: elide; accessible-role: none; }
+    }
+    VerticalLayout {
+        alignment: center;
+        track := Pressable {
+            width: 40px; height: 22px; border-radius: 11px;
+            label: root.text;
+            accessible-role: AccessibleRole.switch;
+            accessible-checkable: true;
+            accessible-checked: root.checked;
+            background: root.checked ? Theme.accent : #252c36;
+            border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+            clicked => { root.toggled(!root.checked); }
+            Rectangle {
+                x: root.checked ? 21px : 3px; y: 3px; width: 16px; height: 16px; border-radius: 8px;
+                background: root.checked ? Theme.inverse : Theme.text-2;
+            }
+        }
+    }
+}
+
+export component Check inherits Pressable {
+    in property <string> text;
+    in-out property <bool> checked;
+    label: text;
+    accessible-role: checkbox;
+    accessible-checkable: true;
+    accessible-checked: checked;
+    height: 32px;
+    clicked => { checked = !checked; }
+    HorizontalLayout {
+        spacing: 10px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 18px; height: 18px; border-radius: 4px;
+                border-width: root.focused ? 2px : 1px; border-color: root.focused ? Theme.focus : Theme.muted;
+                background: checked ? Theme.accent : transparent;
+                Label { text: checked ? "✓" : ""; color: Theme.inverse; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
+            }
+        }
+        Label { text: root.text; horizontal-stretch: 1; accessible-role: none; }
+    }
+}
+
+export component Card inherits Rectangle {
+    border-width: 1px; border-color: Theme.border; border-radius: 8px; background: Theme.card;
+}
+
+export component Choice inherits HorizontalLayout {
+    in property <[string]> options;
+    in property <int> current;
+    callback chosen(int);
+    spacing: 6px;
+    for option[i] in options: Action {
+        small: true; horizontal-stretch: 1; min-width: 0;
+        text: option; primary: i == root.current;
+        clicked => { root.chosen(i); }
+    }
+}
+
+// A small colored notice.
+export component Notice inherits Rectangle {
+    in property <string> text;
+    in property <color> ink: Theme.warning;
+    border-radius: 6px;
+    background: ink.with-alpha(0.10);
+    border-width: 1px; border-color: ink.with-alpha(0.35);
+    HorizontalLayout {
+        padding: 12px;
+        Text { text: root.text; color: root.ink; font-size: 13px; wrap: word-wrap; horizontal-stretch: 1; }
+    }
+}

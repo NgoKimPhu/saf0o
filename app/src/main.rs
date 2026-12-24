@@ -1,97 +1,721 @@
-//! Phase 0 spike: one tray window on fake data. No keys, no network.
+//! The Saf0o desktop wallet: a tray icon, one panel, and the wallet core on background threads.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use slint::{ComponentHandle, ModelRc, VecModel};
-use std::{env, time::Duration};
+mod platform;
+mod view;
+
+use std::{
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+    sync::{Arc, Mutex},
+    time::Duration,
+};
+
+use alloy_primitives::{Address, U256};
+use saf0o_core::{
+    Wallet,
+    accounts::parse_address,
+    api::server,
+    assets::{Holding, parse_units, transfer},
+    gas::Fees,
+    import,
+    keys::Secret,
+    operation::Operation,
+    requests::Kind,
+    rpc::{RpcError, RpcResult},
+    state::Main,
+    wallet::Event,
+};
+use serde_json::{Value, json};
+use slint::{ComponentHandle, PhysicalPosition, PhysicalSize, SharedString, Weak};
 
 slint::include_modules!();
 
-fn model<T: Clone + 'static>(items: Vec<T>) -> ModelRc<T> {
-    ModelRc::new(VecModel::from(items))
+const WIDTH: f32 = 425.0;
+const HEIGHT: f32 = 900.0;
+const MARGIN: f32 = 12.0;
+
+/// Everything a callback needs. Cloning is cheap.
+#[derive(Clone)]
+struct Ui {
+    app: Weak<App>,
+    wallet: Arc<Wallet>,
+    runtime: tokio::runtime::Handle,
 }
 
-fn fake_accounts() -> Vec<Account> {
-    (0..40)
-        .map(|i| Account {
-            name: if i == 0 {
-                "Workshop Software Account With A Long Name".into()
-            } else {
-                format!("Account {i}").into()
-            },
-            address: format!("0x{:04x}…{:04x}", 0x9a91 + i * 37, 0xdd02 - i * 53).into(),
-            balance: format!("{}.{:03} ETH", i % 7, i * 137 % 1000).into(),
-            signer: ["Seed", "Ledger", "Trezor", "Watch"][i % 4].into(),
-        })
-        .collect()
+fn failed(message: impl Into<String>) -> RpcError {
+    RpcError::new(-32000, message)
 }
 
-fn build() -> Result<App, slint::PlatformError> {
-    let app = App::new()?;
-    app.set_accounts(model(fake_accounts()));
-    app.set_changes(model(vec![
-        Change { asset: "Wrapped Ether".into(), amount: "− 1 WETH".into(), incoming: false },
-        Change { asset: "ETH".into(), amount: "+ 1 ETH".into(), incoming: true },
-    ]));
-    app.set_review(Review {
-        origin: "workshop.example".into(),
-        chain: "Ethereum".into(),
-        title: "Call withdraw".into(),
-        to: "0x3333333333333333333333333333333333333333".into(),
-        signer_name: "Workshop Software Account With A Long Name".into(),
-        signer_address: "0x9a91D79cB7d27D71e109F4Dfd177475e1d35dD02".into(),
-        fee: "0.000042 ETH".into(),
+impl Ui {
+    /// Runs work in the background, shows "busy" meanwhile, and then the error or `next`.
+    fn run<T: Send + 'static>(
+        &self,
+        work: impl Future<Output = RpcResult<T>> + Send + 'static,
+        next: impl FnOnce(&Ui, &App, T) + Send + 'static,
+    ) {
+        if let Some(app) = self.app.upgrade() {
+            app.set_message(SharedString::new());
+            app.set_busy(true);
+        }
+        let ui = self.clone();
+        self.runtime.spawn(async move {
+            let result = work.await;
+            let app = ui.app.clone();
+            let _ = app.upgrade_in_event_loop(move |app| {
+                app.set_busy(false);
+                match result {
+                    Ok(value) => next(&ui, &app, value),
+                    Err(error) => app.set_message(saf0o_core::operation::plain(&error.message).into()),
+                }
+                view::refresh(&app, &ui.wallet);
+            });
+        });
+    }
+
+    /// The same for work that computes for a while, such as hashing a password.
+    fn compute<T: Send + 'static>(
+        &self,
+        work: impl FnOnce(&Wallet) -> RpcResult<T> + Send + 'static,
+        next: impl FnOnce(&Ui, &App, T) + Send + 'static,
+    ) {
+        let wallet = self.wallet.clone();
+        let task = self.runtime.spawn_blocking(move || work(&wallet));
+        self.run(async { task.await.unwrap_or_else(|_| Err(failed("Something went wrong"))) }, next);
+    }
+
+    fn account(&self) -> Option<Address> {
+        self.wallet.read(Main::current_account)?.parse().ok()
+    }
+
+    fn go(&self, app: &App, page: Page) {
+        app.set_message(SharedString::new());
+        if page != Page::Add {
+            app.set_phrase(SharedString::new());
+        }
+        app.set_page(page);
+        view::refresh(app, &self.wallet);
+    }
+
+    fn open_review(&self, app: &App, id: &str) {
+        app.set_review(Review { id: id.into(), ..Review::default() });
+        self.go(app, Page::Review);
+    }
+
+    fn holding(&self, key: &str) -> Option<Holding> {
+        let account = self.wallet.read(Main::current_account)?;
+        self.wallet.holdings(&account).into_iter().find(|holding| view::asset_key(holding) == key)
+    }
+
+    /// An address, or the exact name of an account or a contact.
+    fn recipient(&self, text: &str) -> RpcResult<Address> {
+        let text = text.trim();
+        if text.starts_with("0x") {
+            return parse_address(text);
+        }
+        let mut found: Vec<Address> = self.wallet.read(|main| {
+            let contacts = main.rest.get("addressBook").and_then(Value::as_object).into_iter().flatten();
+            let entries = main.accounts.iter().chain(contacts);
+            let named = entries
+                .filter(|(_, entry)| entry["name"].as_str().is_some_and(|name| name.trim().eq_ignore_ascii_case(text)));
+            named.filter_map(|(id, entry)| entry["address"].as_str().unwrap_or(id).parse().ok()).collect()
+        });
+        found.sort_unstable();
+        found.dedup();
+        match found[..] {
+            [address] => Ok(address),
+            [] => Err(failed("No account or contact has this name")),
+            _ => Err(failed("Several addresses have this name. Enter the address")),
+        }
+    }
+
+    fn show(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        view::refresh(&app, &self.wallet);
+        place(&app);
+        if let Err(error) = app.show() {
+            log::error!("could not show the window: {error}");
+        }
+        // Before the first show the scale of the display is not known.
+        place(&app);
+        self.wallet.set_visible(true);
+    }
+
+    fn hide(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        let _ = app.hide();
+        self.wallet.set_visible(false);
+        if self.wallet.read(|main| main.rest.get("accountCloseLock").is_some_and(|value| value == true)) {
+            self.wallet.lock_signers();
+        }
+    }
+
+    fn toggle(&self) {
+        match self.app.upgrade() {
+            Some(app) if app.window().is_visible() => self.hide(),
+            _ => self.show(),
+        }
+    }
+}
+
+/// Puts the panel at the edge of the screen. Elsewhere than on Windows it is a normal window.
+fn place(app: &App) {
+    let Some(area) = platform::work_area() else { return };
+    let scale = app.window().scale_factor();
+    let width = ((WIDTH * scale) as i32).min(area.width);
+    let height = ((HEIGHT * scale) as i32).min(area.height - (2.0 * MARGIN * scale) as i32);
+    let x = if app.get_left() { area.x } else { area.x + area.width - width };
+    app.window().set_size(PhysicalSize::new(width as u32, height as u32));
+    app.window().set_position(PhysicalPosition::new(x, area.y + (area.height - height) / 2));
+}
+
+fn gwei(text: &str) -> RpcResult<U256> {
+    parse_units(text, 9).ok_or_else(|| failed("Enter the fee as a number of gwei"))
+}
+
+fn connect(app: &App, ui: &Ui) {
+    /// `on!(callback, |ui, app, arguments| body)`: a callback with the shared state at hand.
+    macro_rules! on {
+        ($callback:ident, |$ui:ident, $app:ident $(, $argument:ident)*| $body:expr) => {{
+            let ui = ui.clone();
+            app.$callback(move |$($argument),*| {
+                let $ui = &ui;
+                let Some($app) = ui.app.upgrade() else { return };
+                let _ = &$app;
+                $body;
+            });
+        }};
+    }
+
+    on!(on_navigate, |ui, app, page| ui.go(&app, page));
+    on!(on_escape, |ui, app| if app.get_page() == Page::Home { ui.hide() } else { ui.go(&app, Page::Home) });
+    on!(on_open_review, |ui, app, id| ui.open_review(&app, &id));
+    on!(on_link, |_ui, app, url| platform::open_link(&url));
+    on!(on_lock, |ui, app| ui.wallet.lock_signers());
+    on!(on_select, |ui, app, id| {
+        ui.wallet.select_account(&id);
+        ui.go(&app, Page::Home);
     });
-    Ok(app)
-}
 
-/// Binary PPM: a snapshot without an image encoder dependency.
-fn save_snapshot(app: &App, path: &str) {
-    let shot = app.window().take_snapshot().expect("snapshot");
-    let mut out = format!("P6 {} {} 255\n", shot.width(), shot.height()).into_bytes();
-    out.extend(shot.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
-    std::fs::write(path, out).expect("write snapshot");
-}
+    on!(on_manage, |ui, app, account| {
+        app.set_upgrades(Default::default());
+        let address = account.id.parse::<Address>();
+        app.set_managed(account);
+        ui.go(&app, Page::Account);
+        let (Ok(address), wallet) = (address, ui.wallet.clone()) else { return };
+        let app = ui.app.clone();
+        ui.runtime.spawn(async move {
+            let chains = wallet.upgraded_chains(address).await;
+            let name = |id: u64| wallet.read(|main| main.chain(id).map(|chain| chain.name.clone()).unwrap_or_default());
+            let items: Vec<_> = chains.into_iter().map(|id| (id.to_string(), name(id))).collect();
+            let _ = app.upgrade_in_event_loop(move |app| {
+                let item = |(id, name): (String, String)| NetworkItem {
+                    id: id.into(),
+                    name: name.into(),
+                    ..NetworkItem::default()
+                };
+                app.set_upgrades(slint::ModelRc::new(items.into_iter().map(item).collect::<slint::VecModel<_>>()));
+            });
+        });
+    });
+    on!(on_rename, |ui, app, name| ui.wallet.rename_account(&app.get_managed().id, &name));
+    on!(on_remove, |ui, app| match ui.wallet.remove_account(&app.get_managed().id) {
+        Ok(()) => ui.go(&app, Page::Accounts),
+        Err(error) => app.set_message(error.message.into()),
+    });
+    on!(on_next_account, |ui, app| match ui.wallet.add_next_account(&app.get_managed().signer) {
+        Ok(()) => ui.go(&app, Page::Home),
+        Err(error) => app.set_message(error.message.into()),
+    });
+    on!(on_downgrade, |ui, app, chain| {
+        let (Ok(address), Ok(chain)) = (app.get_managed().id.parse(), chain.parse()) else { return };
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.propose_downgrade(chain, address).await }, |ui, app, id| ui.open_review(app, &id));
+    });
 
-/// Tray icon size in pixels at the primary display's scale, which is where the tray lives.
-// ponytail: read once at start; re-read on a DPI change if a stale size shows up.
-#[cfg(windows)]
-fn tray_icon_size() -> i32 {
-    #[link(name = "user32")]
-    unsafe extern "system" {
-        safe fn GetSystemMetrics(index: i32) -> i32;
-    }
-    const SM_CXSMICON: i32 = 49;
-    GetSystemMetrics(SM_CXSMICON)
-}
+    on!(on_generate, |_ui, app| app.set_phrase(Secret::new_phrase().as_str().into()));
+    on!(on_import_phrase, |ui, app, phrase, password, name| ui.compute(
+        move |wallet| {
+            let words = phrase.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ");
+            let secret = Secret::from_phrase(&words).ok_or_else(|| failed("This is not a valid recovery phrase"))?;
+            wallet.import_secret(secret, &password, &name)
+        },
+        |ui, app, ()| ui.go(app, Page::Home),
+    ));
+    on!(on_import_key, |ui, app, key, password, name| ui.compute(
+        move |wallet| {
+            let secret = Secret::from_private_key(&key).ok_or_else(|| failed("This is not a valid private key"))?;
+            wallet.import_secret(secret, &password, &name)
+        },
+        |ui, app, ()| ui.go(app, Page::Home),
+    ));
+    on!(on_watch, |ui, app, address, name| match ui.wallet.watch_account(&address, &name) {
+        Ok(()) => ui.go(&app, Page::Home),
+        Err(error) => app.set_message(error.message.into()),
+    });
 
-fn main() -> Result<(), slint::PlatformError> {
-    let app = build()?;
-    if env::var("SPIKE_PAGE").as_deref() == Ok("review") {
-        app.set_page(Page::Review);
-    }
-
-    let tray = Tray::new()?;
-    #[cfg(windows)]
-    tray.set_icon_size(tray_icon_size());
-    let weak = app.as_weak();
-    tray.on_toggle(move || {
-        let window = weak.unwrap();
-        let result = if window.window().is_visible() { window.hide() } else { window.show() };
-        if let Err(error) = result {
-            eprintln!("window: {error}");
+    on!(on_send, |ui, app, key| {
+        app.set_asset(key);
+        app.set_amount(SharedString::new());
+        ui.go(&app, Page::Send);
+    });
+    on!(on_send_max, |ui, app| {
+        let Some(holding) = ui.holding(&app.get_asset()) else { return };
+        let wallet = ui.wallet.clone();
+        let (decimals, balance) = (holding.decimals, holding.balance);
+        let limit = async move {
+            match holding.token {
+                Some(_) => Ok(balance),
+                None => wallet.max_native(holding.chain, balance).await,
+            }
+        };
+        ui.run(limit, move |_, app, limit| {
+            app.set_amount(saf0o_core::assets::format_units(limit, decimals).into());
+        });
+    });
+    on!(on_submit_send, |ui, app, to, amount| {
+        let Some(holding) = ui.holding(&app.get_asset()) else { return };
+        let Some(account) = ui.account() else { return };
+        let calls = ui.recipient(&to).and_then(|to| {
+            let amount = parse_units(&amount, holding.decimals).filter(|amount| !amount.is_zero());
+            let amount = amount.ok_or_else(|| failed("Enter a valid amount"))?;
+            if amount > holding.balance {
+                return Err(failed("This is more than you have"));
+            }
+            if Some(to) == holding.token || to.is_zero() {
+                return Err(failed("Nobody could use what you send to this address"));
+            }
+            Ok(vec![transfer(holding.token, to, amount)])
+        });
+        match calls {
+            Err(error) => app.set_message(error.message.into()),
+            Ok(calls) => {
+                let (wallet, operation) = (ui.wallet.clone(), Operation::new(holding.chain, account, calls));
+                ui.run(async move { wallet.propose(operation).await }, |ui, app, id| ui.open_review(app, &id));
+            }
         }
     });
-    tray.on_quit(|| slint::quit_event_loop().unwrap());
 
-    app.show()?;
-    let weak = app.as_weak();
-    if let Ok(path) = env::var("SPIKE_SNAPSHOT") {
-        slint::Timer::single_shot(Duration::from_secs(1), move || {
-            save_snapshot(&weak.unwrap(), &path);
-            slint::quit_event_loop().unwrap();
+    on!(on_approve, |ui, app, password, confirmed| {
+        let id = app.get_review().id.to_string();
+        let Some(request) = ui.wallet.requests.get(&id) else { return ui.go(&app, Page::Home) };
+        let wallet = ui.wallet.clone();
+        let signer = match &request.kind {
+            Kind::Operation(operation) => Some(operation.sender),
+            _ => request.account.parse().ok(),
+        };
+        let unlock = signer.and_then(|address| view::signer_of(&wallet, address));
+        let work = async move {
+            match &request.kind {
+                Kind::Access(_) => {
+                    wallet.answer_access(&id, true, false);
+                    return Ok(());
+                }
+                Kind::AddChain(_) => return wallet.answer_add_chain(&id, true).await.map_err(failed),
+                _ => {}
+            }
+            if let Some((signer, true)) = unlock {
+                let wallet = wallet.clone();
+                let task = tokio::task::spawn_blocking(move || wallet.signers.unlock(&signer, &password));
+                task.await.unwrap_or_else(|_| Err(failed("Could not unlock")))?;
+            }
+            match &request.kind {
+                Kind::Operation(_) => wallet.approve_operation(&id, confirmed).await,
+                _ => wallet.approve_signature(&id, confirmed),
+            }
+        };
+        // The next request opens by itself. Otherwise the panel goes back to where the user was.
+        ui.run(work, |ui, app, ()| match ui.wallet.requests.list().first() {
+            Some(next) => ui.open_review(app, &next.id.clone()),
+            None => ui.go(app, Page::Home),
         });
-    } else if env::var_os("SPIKE_HIDDEN").is_some() {
-        slint::Timer::single_shot(Duration::from_secs(3), move || weak.unwrap().hide().unwrap());
+    });
+    on!(on_decline, |ui, app, never| {
+        let id = app.get_review().id;
+        match ui.wallet.requests.get(&id).map(|request| request.kind) {
+            Some(Kind::Access(_)) => ui.wallet.answer_access(&id, false, never),
+            _ => ui.wallet.decline(&id),
+        }
+        ui.go(&app, Page::Home);
+    });
+    on!(on_set_fee, |ui, app, max, priority, gas| {
+        let parsed = (|| {
+            let max = gwei(&max)?;
+            let priority = if priority.is_empty() { None } else { Some(gwei(&priority)?) };
+            let gas: Option<Vec<u64>> = gas.split(',').map(|gas| gas.trim().parse().ok()).collect();
+            Ok((Fees { max, priority }, gas.ok_or_else(|| failed("Enter the gas limit as a whole number"))?))
+        })();
+        match parsed {
+            Err(error) => {
+                let error: RpcError = error;
+                app.set_message(error.message.into());
+            }
+            Ok((fees, gas)) => {
+                app.set_message(SharedString::new());
+                ui.wallet.edit_operation(&app.get_review().id, |operation| {
+                    if operation.fees.priority.is_some() == fees.priority.is_some()
+                        && operation.gas_limits.len() == gas.len()
+                    {
+                        (operation.fees, operation.fees_fixed) = (fees.clone(), true);
+                        operation.gas_limits.clone_from(&gas);
+                    }
+                });
+            }
+        }
+    });
+    on!(on_replace, |ui, app, id, cancel| {
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.replace(&id, cancel).await }, |ui, app, id| ui.open_review(app, &id));
+    });
+
+    on!(on_revoke, |ui, app, id| {
+        let account = ui.wallet.read(Main::current_account).unwrap_or_default();
+        ui.wallet.revoke_access(&account, &id);
+    });
+    on!(on_unblock, |ui, app, id| ui.wallet.update(|main| {
+        let account = main.current_account().unwrap_or_default();
+        main.blocked_apps.get_mut(&account).map(|apps| apps.remove(id.as_str()))
+    }));
+    on!(on_unpair, |ui, app, id| ui.wallet.revoke_companion(&id));
+    on!(on_pair, |ui, app, accept| {
+        ui.wallet.answer_pairing(&app.get_pairing_code(), accept);
+    });
+
+    on!(on_set_auto_lock, |ui, app, index| {
+        let value = view::AUTO_LOCK[index.clamp(0, 5) as usize];
+        ui.wallet.set_setting("hotSignerAutoLock", value.parse::<u64>().map_or(json!(value), Value::from));
+    });
+    on!(on_set_auto_hide, |ui, app, on| ui.wallet.set_setting("autohide", on.into()));
+    on!(on_set_left, |ui, app, left| {
+        ui.wallet.set_setting("glideSide", if left { "left" } else { "right" }.into());
+        view::refresh(&app, &ui.wallet);
+        place(&app);
+    });
+    on!(on_set_network, |ui, app, id, on| {
+        let _guard = ui.runtime.enter();
+        ui.wallet.set_chain_enabled(id.parse().unwrap_or_default(), on)
+    });
+    on!(on_open_network, |ui, app, network| {
+        app.set_network(network);
+        ui.go(&app, Page::Network);
+    });
+    on!(on_add_endpoint, |ui, app, url| {
+        let (wallet, chain) = (ui.wallet.clone(), app.get_network().id.parse().unwrap_or_default());
+        ui.run(async move { wallet.add_endpoint(chain, &url).await }, |_, _, ()| {});
+    });
+    on!(on_set_endpoint, |ui, app, id, on| {
+        let _guard = ui.runtime.enter();
+        ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, Some(on))
+    });
+    on!(on_remove_endpoint, |ui, app, id| {
+        let _guard = ui.runtime.enter();
+        ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, None)
+    });
+    on!(on_add_token, |ui, app, index, address| {
+        let chain = ui.wallet.read(|main| main.enabled_chains().get(index as usize).map(|chain| chain.id));
+        let (Some(chain), wallet) = (chain, ui.wallet.clone()) else { return };
+        ui.run(async move { wallet.add_token(chain, &address).await }, |ui, app, ()| ui.go(app, Page::Home));
+    });
+}
+
+/// Updates the screens after changes, at most every 50 ms, and shows the panel when an app asks something.
+async fn follow(ui: Ui) {
+    let mut events = ui.wallet.events();
+    loop {
+        let mut batch = vec![events.recv().await];
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        while let Ok(event) = events.try_recv() {
+            batch.push(Ok(event));
+        }
+        let asked = batch.iter().any(|event| matches!(event, Ok(Event::Request)));
+        let summoned = batch.iter().any(|event| matches!(event, Ok(Event::Summon)));
+        let changed = batch.iter().any(|event| !matches!(event, Ok(Event::Block { .. } | Event::Node { .. })));
+        if !changed {
+            continue;
+        }
+        let shared = ui.clone();
+        let _ = ui.app.upgrade_in_event_loop(move |app| {
+            let pairing = shared.wallet.pairing_candidate().is_some();
+            if asked && let Some(request) = shared.wallet.requests.list().first() {
+                // Do not take the screen away from a review that is open already.
+                let open = app.get_page() == Page::Review && app.window().is_visible();
+                if !open {
+                    shared.open_review(&app, &request.id);
+                }
+                shared.show();
+            } else if summoned {
+                shared.toggle();
+            } else if pairing && !app.window().is_visible() {
+                shared.show();
+            } else if app.window().is_visible() {
+                view::refresh(&app, &shared.wallet);
+            }
+        });
     }
-    slint::run_event_loop_until_quit()
+}
+
+/// Starts the wallet on a profile and connects the screens to it.
+fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path) -> std::io::Result<Ui> {
+    let _guard = runtime.enter();
+    let ui = Ui { app: app.as_weak(), wallet: Wallet::open(folder)?, runtime: runtime.clone() };
+    connect(app, &ui);
+    runtime.spawn(follow(ui.clone()));
+    let shared = ui.clone();
+    runtime.spawn(async move {
+        match server::listen(shared.wallet.clone(), server::PORT).await {
+            Ok((_, serve)) => serve.await,
+            Err(error) => {
+                log::error!("no companion connection: {error}");
+                let text = "Browsers cannot connect. Another wallet app uses the port. Close it and start again.";
+                let _ = shared.app.upgrade_in_event_loop(move |app| app.set_message(text.into()));
+            }
+        }
+    });
+    let shared = ui.clone();
+    tray.on_toggle(move || shared.toggle());
+    let shared = ui.clone();
+    tray.on_lock(move || shared.wallet.lock_signers());
+    let shared = ui.clone();
+    tray.on_quit(move || {
+        shared.wallet.lock_signers();
+        if let Err(error) = shared.wallet.save() {
+            log::error!("could not save the profile: {error}");
+        }
+        let _ = slint::quit_event_loop();
+    });
+    let shortcut =
+        ui.wallet.read(|main| main.rest.get("shortcuts").map(|all| all["summon"].clone())).unwrap_or_default();
+    if shortcut["enabled"] != false {
+        let shared = ui.clone();
+        platform::on_shortcut(&shortcut, move || {
+            let toggled = shared.clone();
+            let _ = shared.app.upgrade_in_event_loop(move |_| toggled.toggle());
+        });
+    }
+    Ok(ui)
+}
+
+struct FileLog(Mutex<fs::File>);
+
+impl log::Log for FileLog {
+    fn enabled(&self, metadata: &log::Metadata) -> bool {
+        metadata.target().starts_with("saf0o")
+    }
+
+    fn log(&self, record: &log::Record) {
+        if self.enabled(record.metadata()) {
+            let _ = writeln!(self.0.lock().unwrap(), "{} {} {}", saf0o_core::now_ms(), record.level(), record.args());
+        }
+    }
+
+    fn flush(&self) {}
+}
+
+/// Hides the panel when the user works in another window.
+fn watch_focus(ui: &Ui) -> slint::Timer {
+    let ui = ui.clone();
+    let timer = slint::Timer::default();
+    let seen = std::cell::Cell::new(false);
+    timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
+        let Some(app) = ui.app.upgrade() else { return };
+        if !app.window().is_visible() {
+            return seen.set(false);
+        }
+        let ours = platform::foreground_is_ours();
+        // Only after it had the focus once, and never away from an open question.
+        if ours {
+            seen.set(true);
+        } else if seen.get()
+            && app.get_auto_hide()
+            && app.get_page() != Page::Review
+            && app.get_pairing_code().is_empty()
+        {
+            ui.hide();
+        }
+    });
+    timer
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut arguments = std::env::args_os().skip(1);
+    let folder = arguments.next().map_or_else(|| platform::profile("saf0o-native"), PathBuf::from);
+    let old = arguments.next().map_or_else(|| platform::profile("saf0o"), PathBuf::from);
+    fs::create_dir_all(&folder)?;
+    let lock = fs::File::create(folder.join("lock"))?;
+    if lock.try_lock().is_err() {
+        // It runs already. Two of them would overwrite each other's profile.
+        return Ok(());
+    }
+    if let Ok(file) = fs::File::create(folder.join("log.txt")) {
+        let _ = log::set_boxed_logger(Box::new(FileLog(Mutex::new(file))));
+        log::set_max_level(log::LevelFilter::Info);
+    }
+
+    let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
+    let app = App::new()?;
+    let tray = Tray::new()?;
+    app.set_panel(cfg!(windows));
+    app.set_version(concat!("Version ", env!("CARGO_PKG_VERSION")).into());
+    if let Some(size) = platform::tray_icon_size() {
+        tray.set_icon_size(size);
+    }
+    let focus: std::rc::Rc<std::cell::RefCell<Option<slint::Timer>>> = Default::default();
+
+    if folder.join("state.json").exists() || !old.join("config.json").exists() {
+        let ui = start(&app, &tray, runtime.handle(), &folder)?;
+        ui.show();
+        #[cfg(debug_assertions)]
+        if let Ok(pictures) = std::env::var("SAF0O_PICTURES") {
+            pictures::take(ui.clone(), pictures.into());
+            slint::run_event_loop_until_quit()?;
+            return Ok(());
+        }
+        *focus.borrow_mut() = Some(watch_focus(&ui));
+    } else {
+        tray.on_quit(|| drop(slint::quit_event_loop()));
+        app.set_page(Page::Welcome);
+        let (weak, tray, handle) = (app.as_weak(), tray.clone_strong(), runtime.handle().clone());
+        let focus = focus.clone();
+        app.on_import_profile(move |copy| {
+            let app = weak.unwrap();
+            app.set_message(SharedString::new());
+            let result = if copy {
+                import::read(&old).and_then(|import| {
+                    import.write(&folder)?;
+                    Ok(import.unreadable.len())
+                })
+            } else {
+                Ok(0)
+            };
+            match result.and_then(|unreadable| Ok((unreadable, start(&app, &tray, &handle, &folder)?))) {
+                Ok((unreadable, ui)) => {
+                    ui.go(&app, Page::Home);
+                    ui.wallet.set_visible(true);
+                    if unreadable > 0 {
+                        log::error!("{unreadable} signer files were not copied");
+                    }
+                    *focus.borrow_mut() = Some(watch_focus(&ui));
+                }
+                Err(error) => app.set_message(format!("Nothing was copied: {error}").into()),
+            }
+        });
+        place(&app);
+        app.show()?;
+        place(&app);
+    }
+    slint::run_event_loop_until_quit()?;
+    Ok(())
+}
+
+/// Takes a picture of every screen, for a look at the layout without a person at the computer.
+#[cfg(debug_assertions)]
+mod pictures {
+    use super::*;
+    use saf0o_core::requests::Pending;
+
+    /// Binary PPM: a picture without an image encoder dependency.
+    fn save(app: &App, folder: &std::path::Path, name: &str) {
+        let shot = app.window().take_snapshot().expect("snapshot");
+        let mut out = format!("P6 {} {} 255\n", shot.width(), shot.height()).into_bytes();
+        out.extend(shot.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
+        fs::write(folder.join(format!("{name}.ppm")), out).expect("write snapshot");
+    }
+
+    pub fn take(ui: Ui, folder: PathBuf) {
+        let handle = ui.runtime.clone();
+        handle.spawn(async move {
+            // Long enough for balances and prices.
+            tokio::time::sleep(Duration::from_secs(20)).await;
+            let account = ui.account().expect("an account");
+            let to = Address::repeat_byte(0x22);
+            let one = U256::from(10).pow(U256::from(17));
+            let usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48".parse().expect("address");
+            let approval = saf0o_core::operation::Call {
+                to: Some(usdc),
+                value: U256::ZERO,
+                data: format!("0x095ea7b3{:0>64}{}", format!("{to:x}"), "f".repeat(64)).parse().expect("hex"),
+            };
+            let sent = ui.wallet.propose(Operation::new(1, account, vec![transfer(None, to, one)])).await;
+            let allowed = ui.wallet.propose(Operation::new(1, account, vec![approval])).await;
+            let permission = saf0o_core::permission::Permission::new(
+                &account.to_string(),
+                vec![1, 8453],
+                "app",
+                "https://app.example",
+                saf0o_core::now_ms(),
+            );
+            let request = Pending {
+                id: "access".into(),
+                account: account.to_string().to_lowercase(),
+                origin_id: "app".into(),
+                origin: "https://app.example".into(),
+                chain: 1,
+                kind: Kind::Access(permission),
+            };
+            let _waiter = ui.wallet.requests.push(request);
+            #[expect(clippy::type_complexity, reason = "one use")]
+            let step = async |name: &'static str, change: Box<dyn FnOnce(&Ui, &App) + Send>| {
+                let (shared, folder) = (ui.clone(), folder.clone());
+                let _ = ui.app.upgrade_in_event_loop(move |app| change(&shared, &app));
+                tokio::time::sleep(Duration::from_millis(400)).await;
+                let _ = ui.app.upgrade_in_event_loop(move |app| save(&app, &folder, name));
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            };
+            // Let the panel react to the requests above first.
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            for (name, page) in [
+                ("home", Page::Home),
+                ("accounts", Page::Accounts),
+                ("add", Page::Add),
+                ("activity", Page::Activity),
+                ("apps", Page::Apps),
+                ("settings", Page::Settings),
+                ("networks", Page::Networks),
+                ("token", Page::Token),
+                ("welcome", Page::Welcome),
+            ] {
+                step(name, Box::new(move |ui, app| ui.go(app, page))).await;
+            }
+            step(
+                "create",
+                Box::new(|ui, app| {
+                    app.set_add_kind(AddKind::Create);
+                    app.invoke_generate();
+                    app.set_page(Page::Add);
+                    view::refresh(app, &ui.wallet);
+                }),
+            )
+            .await;
+            step("account", Box::new(|_, app| app.invoke_manage(app.get_account()))).await;
+            step(
+                "network",
+                Box::new(|_, app| {
+                    app.invoke_open_network(NetworkItem {
+                        id: "1".into(),
+                        name: "Ethereum".into(),
+                        ..Default::default()
+                    });
+                }),
+            )
+            .await;
+            step(
+                "send",
+                Box::new(|ui, app| {
+                    app.set_asset("1:".into());
+                    ui.go(app, Page::Send);
+                }),
+            )
+            .await;
+            for (name, id) in
+                [("review-send", sent), ("review-approval", allowed), ("review-access", Ok("access".into()))]
+            {
+                match id {
+                    Ok(id) => step(name, Box::new(move |ui, app| ui.open_review(app, &id))).await,
+                    Err(error) => eprintln!("{name}: {}", error.message),
+                }
+            }
+            let _ = slint::quit_event_loop();
+        });
+    }
 }

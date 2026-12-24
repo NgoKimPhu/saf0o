@@ -1,231 +1,181 @@
 import "../assets/fonts/Saf0oSans-Regular.ttf";
 import "../assets/fonts/Saf0oSans-SemiBold.ttf";
 import "../assets/fonts/Saf0oMono-Medium.ttf";
-import { ListView, ScrollView } from "std-widgets.slint";
-
-export enum Page { accounts, review }
-export struct Account { name: string, address: string, balance: string, signer: string }
-export struct Change { asset: string, amount: string, incoming: bool }
-export struct Review {
-    origin: string, chain: string, title: string, to: string,
-    signer-name: string, signer-address: string, fee: string,
-}
-
-// Values copied from saf0o resources/base.styl.
-global Theme {
-    out property <color> bg: #08090c;
-    out property <color> card: #0c0e14;
-    out property <color> footer: #0d1019;
-    out property <color> border: #262d38;
-    out property <color> hover: #ffffff0d;
-    out property <color> selected: #0a2620;
-    out property <color> text: #f0f6f6;
-    out property <color> text-2: #cdd6d8;
-    out property <color> muted: #87939a;
-    out property <color> inverse: #0b0f12;
-    out property <color> accent: #00a880;
-    out property <color> accent-hover: #14bf95;
-    out property <color> danger: #df8377;
-    out property <color> warning: #ddb467;
-    out property <color> success: #8fb687;
-    out property <color> focus: #3fd1ad;
-    out property <string> mono: "Saf0o Mono";
-}
-
-component Label inherits Text {
-    color: Theme.text;
-    font-size: 14px;
-    vertical-alignment: center;
-}
-
-component Action inherits Rectangle {
-    in property <string> text;
-    in property <bool> primary;
-    in property <color> ink: Theme.text;
-    callback clicked();
-    height: 46px;
-    border-radius: 6px;
-    border-width: focus.has-focus ? 2px : 1px;
-    border-color: focus.has-focus ? Theme.focus : primary ? Theme.accent-hover : Theme.border;
-    background: primary ? (touch.has-hover ? Theme.accent-hover : Theme.accent) : (touch.has-hover ? #1a2029 : #12161d);
-    accessible-role: button;
-    accessible-label: root.text;
-    accessible-action-default => { root.clicked(); }
-    focus := FocusScope {
-        key-pressed(e) => {
-            if (e.text == Key.Return || e.text == Key.Space) { root.clicked(); return accept; }
-            reject
-        }
-        touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-    }
-    Label {
-        text: root.text;
-        color: primary ? Theme.inverse : root.ink;
-        font-weight: 600;
-        horizontal-alignment: center;
-        accessible-role: none;
-    }
-}
-
-component AccountRow inherits Rectangle {
-    in property <Account> account;
-    in property <bool> selected;
-    callback clicked();
-    height: 72px;
-    accessible-role: button;
-    accessible-label: account.name + ", " + account.signer + ", " + account.balance;
-    accessible-action-default => { root.clicked(); }
-    Rectangle {
-        x: 16px; y: 4px;
-        width: parent.width - 32px;
-        height: 64px;
-        border-radius: 8px;
-        border-width: focus.has-focus ? 2px : 1px;
-        border-color: focus.has-focus ? Theme.focus : selected ? Theme.accent : Theme.border;
-        background: selected ? Theme.selected : touch.has-hover ? #171a20 : Theme.card;
-        HorizontalLayout {
-            padding: 14px;
-            spacing: 12px;
-            VerticalLayout {
-                horizontal-stretch: 1;
-                spacing: 2px;
-                Label { text: account.name; font-weight: 600; overflow: elide; accessible-role: none; }
-                Label { text: account.address; font-family: Theme.mono; font-size: 12px; color: Theme.muted; accessible-role: none; }
-            }
-            VerticalLayout {
-                spacing: 2px;
-                Label { text: account.balance; font-family: Theme.mono; horizontal-alignment: right; accessible-role: none; }
-                Label { text: account.signer; font-size: 12px; color: Theme.muted; horizontal-alignment: right; accessible-role: none; }
-            }
-        }
-        focus := FocusScope {
-            key-pressed(e) => {
-                if (e.text == Key.Return || e.text == Key.Space) { root.clicked(); return accept; }
-                reject
-            }
-            touch := TouchArea { mouse-cursor: pointer; clicked => { root.clicked(); } }
-        }
-    }
-}
-
-component Header inherits Rectangle {
-    in property <string> title;
-    in property <bool> back;
-    callback back-clicked();
-    height: 64px;
-    HorizontalLayout {
-        padding-left: 16px; padding-right: 16px; spacing: 12px;
-        if back: VerticalLayout {
-            alignment: center;
-            Action { width: 44px; height: 44px; text: "←"; accessible-label: "Back"; clicked => { root.back-clicked(); } }
-        }
-        if !back: Image { source: @image-url("../assets/icon.png"); width: 28px; accessible-role: none; }
-        Label { text: root.title; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
-    }
-    Rectangle { y: parent.height - 1px; height: 1px; background: Theme.border; }
-}
-
-component AccountsPage inherits VerticalLayout {
-    in property <[Account]> accounts;
-    in-out property <int> selected;
-    in property <bool> pending;
-    callback open-review();
-    Header { title: "Accounts"; }
-    if pending: Rectangle {
-        height: 78px;
-        Action { x: 16px; y: 16px; width: parent.width - 32px; primary: true; text: "Review 1 request"; clicked => { root.open-review(); } }
-    }
-    Rectangle { height: 8px; }
-    ListView {
-        vertical-stretch: 1;
-        for account[i] in accounts: AccountRow {
-            account: account;
-            selected: i == root.selected;
-            clicked => { root.selected = i; }
-        }
-    }
-}
-
-component ReviewPage inherits VerticalLayout {
-    in property <Review> review;
-    in property <[Change]> changes;
-    callback done(accepted: bool);
-    callback back();
-    Header { title: "Review transaction"; back: true; back-clicked => { root.back(); } }
-    ScrollView {
-        vertical-stretch: 1;
-        VerticalLayout {
-            padding: 28px; padding-top: 14px; spacing: 18px; alignment: start;
-            HorizontalLayout {
-                Label { text: review.origin; font-weight: 600; font-size: 15px; horizontal-stretch: 1; }
-                Label { text: review.chain; color: Theme.muted; }
-            }
-            Label { text: review.title; font-size: 24px; font-weight: 600; }
-            Rectangle {
-                border-width: 1px; border-color: Theme.border; border-radius: 8px;
-                VerticalLayout {
-                    padding: 20px; spacing: 24px;
-                    Label { text: "Estimated changes"; font-weight: 600; }
-                    for change in changes: HorizontalLayout {
-                        Label { text: change.asset; font-weight: 600; horizontal-stretch: 1; }
-                        Label { text: change.amount; font-size: 20px; font-family: Theme.mono; color: change.incoming ? Theme.success : Theme.warning; }
-                    }
-                }
-            }
-            HorizontalLayout {
-                spacing: 24px;
-                Label { text: "To"; color: Theme.text-2; vertical-alignment: top; }
-                Label { text: review.to; font-family: Theme.mono; font-size: 13px; wrap: char-wrap; horizontal-stretch: 1; }
-            }
-        }
-    }
-    Rectangle {
-        background: Theme.footer;
-        VerticalLayout {
-            padding: 28px; padding-top: 16px; padding-bottom: 16px; spacing: 8px;
-            Label { text: "Signing with"; color: Theme.muted; }
-            Label { text: review.signer-name; font-weight: 600; }
-            Label { text: review.signer-address; font-family: Theme.mono; font-size: 13px; }
-            HorizontalLayout {
-                Label { text: "Network fee"; color: Theme.muted; horizontal-stretch: 1; }
-                Label { text: review.fee; font-family: Theme.mono; font-size: 13px; }
-            }
-            HorizontalLayout {
-                spacing: 12px; padding-top: 6px;
-                Action { text: "Decline"; ink: Theme.danger; horizontal-stretch: 1; clicked => { root.done(false); } }
-                Action { text: "Sign transaction"; primary: true; horizontal-stretch: 1; clicked => { root.done(true); } }
-            }
-        }
-    }
-}
+import { Palette } from "std-widgets.slint";
+import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
+import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem,
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage } from "pages.slint";
+export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem }
 
 export component App inherits Window {
-    title: "Saf0o native";
+    title: "Saf0o";
     icon: @image-url("../assets/icon.png");
     background: Theme.bg;
     default-font-family: "Saf0o Sans";
     default-font-size: 14px;
+    no-frame: root.panel;
+    always-on-top: root.panel;
     preferred-width: 425px;
     preferred-height: 900px;
     min-width: 425px;
     min-height: 480px;
-    in-out property <Page> page: Page.accounts;
-    in property <[Account]> accounts;
-    in property <[Change]> changes;
+
+    in property <bool> panel;
+    in-out property <Page> page: Page.home;
+    in property <AccountItem> account;
+    in property <[AccountItem]> accounts;
+    in-out property <AccountItem> managed;
+    in property <[NetworkItem]> upgrades;
+    in property <[AssetItem]> assets;
+    in property <[RequestItem]> requests;
     in property <Review> review;
-    in-out property <bool> pending: true;
-    in-out property <int> selected;
-    callback answered(accepted: bool);
-    if page == Page.accounts: AccountsPage {
-        width: 100%; height: 100%;
-        accounts: root.accounts; selected <=> root.selected; pending: root.pending;
-        open-review => { root.page = Page.review; }
+    in property <[ActivityItem]> activity;
+    in property <[AppItem]> apps;
+    in property <[Companion]> companions;
+    in property <[NetworkItem]> networks;
+    in property <[string]> network-names;
+    in-out property <NetworkItem> network;
+    in property <[EndpointItem]> endpoints;
+    in property <bool> unlocked;
+    in property <int> auto-lock;
+    in property <bool> auto-hide;
+    in property <bool> left;
+    in property <string> version;
+    in property <string> pairing-code;
+    in property <string> pairing-browser;
+    in-out property <string> asset;
+    in property <AssetItem> chosen;
+    in-out property <string> amount;
+    in-out property <AddKind> add-kind;
+    in-out property <string> phrase;
+    in-out property <string> message;
+    in-out property <bool> busy;
+
+    callback navigate(Page);
+    callback open-review(string);
+    callback send(string);
+    callback send-max();
+    callback submit-send(string, string);
+    callback lock();
+    callback select(string);
+    callback manage(AccountItem);
+    callback rename(string);
+    callback remove();
+    callback next-account();
+    callback downgrade(string);
+    callback generate();
+    callback import-phrase(string, string, string);
+    callback import-key(string, string, string);
+    callback watch(string, string);
+    callback approve(string, bool);
+    callback decline(bool);
+    callback set-fee(string, string, string);
+    callback link(string);
+    callback replace(string, bool);
+    callback revoke(string);
+    callback unblock(string);
+    callback unpair(string);
+    callback pair(bool);
+    callback set-auto-lock(int);
+    callback set-auto-hide(bool);
+    callback set-left(bool);
+    callback set-network(string, bool);
+    callback open-network(NetworkItem);
+    callback add-endpoint(string);
+    callback set-endpoint(string, bool);
+    callback remove-endpoint(string);
+    callback add-token(int, string);
+    callback import-profile(bool);
+    callback escape();
+
+    public function copy(text: string) {
+        clipboard.text = text;
+        clipboard.select-all();
+        clipboard.copy();
+        clipboard.text = "";
     }
-    if page == Page.review: ReviewPage {
-        width: 100%; height: 100%;
-        review: root.review; changes: root.changes;
-        back => { root.page = Page.accounts; }
-        done(accepted) => { root.pending = false; root.page = Page.accounts; root.answered(accepted); }
+
+    init => { Palette.color-scheme = ColorScheme.dark; }
+    clipboard := TextInput { width: 0; height: 0; visible: false; }
+    forward-focus: keys;
+    keys := FocusScope {
+        key-pressed(e) => { if (e.text == Key.Escape) { root.escape(); return accept; } reject }
+        if page == Page.home: HomePage {
+            width: 100%; height: 100%;
+            account: root.account; assets: root.assets; requests: root.requests; unlocked: root.unlocked;
+            go(page) => { root.navigate(page); } open(id) => { root.open-review(id); } send(key) => { root.send(key); }
+            copy => { root.copy(root.account.id); } lock => { root.lock(); }
+        }
+        if page == Page.accounts: AccountsPage {
+            width: 100%; height: 100%; accounts: root.accounts;
+            go(page) => { root.navigate(page); } select(id) => { root.select(id); } manage(account) => { root.manage(account); }
+        }
+        if page == Page.account: AccountPage {
+            width: 100%; height: 100%; account: root.managed; upgrades: root.upgrades; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } rename(name) => { root.rename(name); } remove => { root.remove(); }
+            next => { root.next-account(); } downgrade(chain) => { root.downgrade(chain); }
+        }
+        if page == Page.add: AddPage {
+            width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind;
+            go(page) => { root.navigate(page); } generate => { root.generate(); } watch(a, n) => { root.watch(a, n); }
+            import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
+        }
+        if page == Page.send: SendPage {
+            width: 100%; height: 100%; assets: root.assets; asset <=> root.asset; chosen: root.chosen; amount <=> root.amount; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } pick(key) => { root.send(key); } max => { root.send-max(); } submit(to, amount) => { root.submit-send(to, amount); }
+        }
+        if page == Page.review: ReviewPage {
+            width: 100%; height: 100%; review: root.review; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } approve(password, ok) => { root.approve(password, ok); }
+            decline => { root.decline(false); } never => { root.decline(true); } set-fee(m, p, g) => { root.set-fee(m, p, g); }
+        }
+        if page == Page.activity: ActivityPage {
+            width: 100%; height: 100%; items: root.activity; message: root.message;
+            go(page) => { root.navigate(page); } link(url) => { root.link(url); } replace(id, cancel) => { root.replace(id, cancel); }
+        }
+        if page == Page.apps: AppsPage {
+            width: 100%; height: 100%; apps: root.apps; companions: root.companions;
+            go(page) => { root.navigate(page); } revoke(id) => { root.revoke(id); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
+        }
+        if page == Page.settings: SettingsPage {
+            width: 100%; height: 100%; auto-lock: root.auto-lock; auto-hide: root.auto-hide; left: root.left; version: root.version;
+            networks: root.network-names.length + " on";
+            go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-auto-hide(on) => { root.set-auto-hide(on); } set-left(on) => { root.set-left(on); }
+        }
+        if page == Page.networks: NetworksPage {
+            width: 100%; height: 100%; networks: root.networks;
+            go(page) => { root.navigate(page); } toggled(id, on) => { root.set-network(id, on); } open(network) => { root.open-network(network); }
+        }
+        if page == Page.network: NetworkPage {
+            width: 100%; height: 100%; name: root.network.name; endpoints: root.endpoints; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } add(url) => { root.add-endpoint(url); } toggled(id, on) => { root.set-endpoint(id, on); } remove(id) => { root.remove-endpoint(id); }
+        }
+        if page == Page.token: TokenPage {
+            width: 100%; height: 100%; networks: root.network-names; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } add(i, address) => { root.add-token(i, address); }
+        }
+        if page == Page.welcome: WelcomePage {
+            width: 100%; height: 100%; message: root.message; busy: root.busy;
+            import => { root.import-profile(true); } skip => { root.import-profile(false); }
+        }
+        if pairing-code != "": Rectangle {
+            background: #000000b0;
+            TouchArea {}
+            Card {
+                width: parent.width - 48px; height: content.preferred-height;
+                content := VerticalLayout {
+                    padding: 22px; spacing: 14px;
+                    Label { text: "Pair with " + pairing-browser + "?"; font-size: 18px; font-weight: 600; }
+                    Paragraph { text: "Allow it only if you started this and the browser shows the same code."; }
+                    Mono { text: pairing-code; font-size: 24px; horizontal-alignment: center; }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Action { text: "Decline"; ink: Theme.danger; horizontal-stretch: 1; clicked => { root.pair(false); } }
+                        Action { text: "The codes match"; primary: true; horizontal-stretch: 1; clicked => { root.pair(true); } }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -238,12 +188,14 @@ export component Tray inherits SystemTrayIcon {
         : icon-size <= 32 ? @image-url("../assets/tray/32.png")
         : icon-size <= 40 ? @image-url("../assets/tray/40.png")
         : @image-url("../assets/tray/48.png");
-    tooltip: "Saf0o native";
+    tooltip: "Saf0o";
     callback toggle();
+    callback lock();
     callback quit();
     clicked => { root.toggle(); }
     Menu {
         MenuItem { title: "Show or hide"; activated => { root.toggle(); } }
+        MenuItem { title: "Lock accounts"; activated => { root.lock(); } }
         MenuItem { title: "Quit"; activated => { root.quit(); } }
     }
 }

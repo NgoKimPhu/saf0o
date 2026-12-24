@@ -4,7 +4,9 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 
 ## Layout
 - `core/`: wallet logic, no UI. `core/examples/headless.rs` drives it over stdin for tests; never give it a real profile.
-- `app/`: the Slint app. Still the phase 0 spike on fake data.
+- `app/`: the Slint app. `src/view.rs` turns the wallet's state into what the screens show, `src/main.rs` handles what the user
+  does, `src/platform.rs` holds the Windows calls. The profile is `saf0o-native` next to the Electron app's `saf0o`.
+  `saf0o-native <profile> <old profile>` overrides both folders, for tests.
 - `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws` from `../saf0o`.
   Build the binary first: `cargo build -p saf0o-core --example headless`.
 
@@ -17,7 +19,9 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - Scan every new crate first (OSV, release at least 14 days old). Never sign with `k256` or `p256` 0.13: their
   `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
 
-- The app does not build on a Linux host without fontconfig headers. Check it with `--target x86_64-pc-windows-gnu`.
+- `scripts/pictures.sh <folder>` renders every screen. It also shows how to build on Linux without fontconfig headers.
+- `e2e/app.test.mjs` uses the real window through Xvfb and xdotool. After a layout change, its click positions may need an update.
+- The `backend-winit-x11` feature keeps Wayland-only crates out of the tree. It changes nothing on Windows and macOS.
 - `history` is this app's own record of sent transactions. The Electron app's activity lists stay untouched beside it.
 
 ## Differences from the Electron app, on purpose

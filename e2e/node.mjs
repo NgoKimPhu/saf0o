@@ -1,0 +1,74 @@
+// A tiny chain behind an HTTP endpoint. Tests change `chain` to make things go wrong.
+import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import path from 'node:path'
+
+const root = path.resolve(import.meta.dirname, '../..')
+export const electron = createRequire(path.join(root, 'saf0o/package.json'))
+const { keccak256 } = electron('ethers')
+
+export const chain = {}
+export const reset = () =>
+  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null })
+reset()
+
+export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
+const text = (value) => '0x' + word(32) + word(value.length) + Buffer.from(value).toString('hex').padEnd(64, '0')
+const answer = (method, params) => {
+  switch (method) {
+    case 'eth_chainId': return '0x1'
+    case 'eth_blockNumber': return '0x' + chain.block.toString(16)
+    case 'eth_getBalance': return '0x' + chain.balance.toString(16)
+    case 'eth_getTransactionCount': return '0x' + chain.nonce.toString(16)
+    case 'eth_getCode': return chain.code[params[0].toLowerCase()] ?? '0x'
+    case 'eth_feeHistory': return { oldestBlock: '0x1', baseFeePerGas: Array(3).fill('0x40'), gasUsedRatio: [0.5, 0.5], reward: [['0x3', '0x5'], ['0x3', '0x5']] }
+    case 'eth_estimateGas':
+      if (chain.estimate === 'fail') throw { code: 3, message: 'execution reverted: nope' }
+      return chain.estimate
+    case 'eth_call': return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
+    case 'eth_simulateV1':
+      if (!chain.simulate) throw { code: -32601, message: 'no such method' }
+      return [{ calls: params[0].blockStateCalls[0].calls.map(chain.simulate) }]
+    case 'eth_sendRawTransaction':
+      if (chain.refuse) throw { code: -32000, message: chain.refuse }
+      chain.mined.push(params[0])
+      return keccak256(params[0])
+    case 'eth_getTransactionReceipt': return chain.receipts[params[0]] ?? null
+    default: throw { code: -32601, message: method }
+  }
+}
+
+/** Starts the node. Returns the HTTP server. */
+export const listen = async () => {
+  const server = createServer(async (incoming, response) => {
+    let body = ''
+    for await (const chunk of incoming) body += chunk
+    const { id, method, params } = JSON.parse(body)
+    try {
+      response.end(JSON.stringify({ id, jsonrpc: '2.0', result: answer(method, params) }))
+    } catch (error) {
+      response.end(JSON.stringify({ id, jsonrpc: '2.0', error }))
+    }
+  }).listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  return server
+}
+
+/** Makes a stored profile use only this node, for chain 1. */
+export const pointAt = (state, server) => {
+  for (const [id, network] of Object.entries(state.networks.ethereum)) {
+    network.on = id === '1'
+    network.connection.endpoints = [{ id: 'a', on: true, current: 'custom', custom: `http://127.0.0.1:${server.address().port}` }]
+  }
+  return state
+}
+
+export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+export const until = async (read, accept = Boolean, tries = 200) => {
+  for (let i = 0; i < tries; i++) {
+    const value = await read()
+    if (accept(value)) return value
+    await pause(20)
+  }
+  throw new Error('timed out')
+}
