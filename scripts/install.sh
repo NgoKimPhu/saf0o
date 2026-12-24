@@ -18,9 +18,15 @@ cargo build --release --locked -p saf0o --target x86_64-pc-windows-gnu
 closed
 if [ -e "$place/resources" ]; then
   [ ! -e "$place.electron" ] || { echo "$place.electron exists already. Nothing was changed."; exit 2; }
-  mv "$place" "$place.electron"
-  mkdir "$place"
-  cp "$place.electron"/*.xpi "$place/" 2> /dev/null || true
+  # The folder and the browser extension stay, because a browser can have them open.
+  mkdir "$place.electron"
+  for file in "$place"/*; do
+    case $file in *.xpi) cp "$file" "$place.electron/"; continue;; esac
+    mv "$file" "$place.electron/" && continue
+    for back in "$place.electron"/*; do case $back in *.xpi) rm "$back";; *) mv "$back" "$place/";; esac; done
+    rmdir "$place.electron"
+    echo "$file is in use. Everything was put back."; exit 2
+  done
 fi
 mkdir -p "$place"
 cp target/x86_64-pc-windows-gnu/release/saf0o.exe "$place/new.exe"
