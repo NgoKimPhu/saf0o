@@ -57,6 +57,8 @@ pub enum Event {
     Request,
     /// A sent transaction reached its end. Holds the record id.
     Finished(String),
+    /// The wallet came on screen.
+    Visible,
     /// The companion asked to show or hide the wallet.
     Summon,
 }
@@ -73,6 +75,8 @@ pub struct Wallet {
     /// Held while a transaction is signed and sent.
     pub(crate) sending: tokio::sync::Mutex<()>,
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
+    /// Whether a window is open. Balances and prices rest while nobody looks.
+    visible: AtomicBool,
     events: broadcast::Sender<Event>,
 }
 
@@ -96,6 +100,7 @@ impl Wallet {
             signers: Signers::open(directory)?,
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
+            visible: AtomicBool::new(false),
             events: broadcast::channel(1024).0,
         });
         // The identity must be on disk before a companion pins it.
@@ -103,7 +108,20 @@ impl Wallet {
         wallet.sync_chains();
         tokio::spawn(housekeeping(Arc::downgrade(&wallet)));
         tokio::spawn(crate::history::follow_blocks(Arc::downgrade(&wallet), wallet.events()));
+        tokio::spawn(crate::assets::follow_assets(Arc::downgrade(&wallet), wallet.events()));
+        tokio::spawn(crate::lock::watch(Arc::downgrade(&wallet)));
         Ok(wallet)
+    }
+
+    pub fn set_visible(&self, visible: bool) {
+        self.visible.store(visible, Ordering::Relaxed);
+        if visible {
+            self.emit(Event::Visible);
+        }
+    }
+
+    pub(crate) fn is_visible(&self) -> bool {
+        self.visible.load(Ordering::Relaxed)
     }
 
     pub fn read<T>(&self, read: impl FnOnce(&Main) -> T) -> T {

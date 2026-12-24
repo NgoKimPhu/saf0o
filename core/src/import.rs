@@ -15,10 +15,11 @@ use crate::{
 const VERSION: u64 = 77;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Records of the Electron app's own windows and transaction tracking, which mean nothing here.
-const DROPPED: [&str; 11] = [
+const DROPPED: [&str; 13] = [
     "_version",
     "accountActivityCursors",
     "activityTransactionReferences",
+    "balances",
     "dapp",
     "dapps",
     "frames",
@@ -26,6 +27,7 @@ const DROPPED: [&str; 11] = [
     "ipfs",
     "openDapps",
     "operationLifecycles",
+    "rates",
     "walletCallBatches",
 ];
 

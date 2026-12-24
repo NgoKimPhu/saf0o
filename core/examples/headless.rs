@@ -80,6 +80,11 @@ async fn main() -> std::io::Result<()> {
                 ["replace", id, kind] => {
                     json!(runtime.block_on(wallet.replace(id, kind == "cancel")).map_err(|error| error.message).err())
                 }
+                ["visible"] => {
+                    wallet.set_visible(true);
+                    json!(true)
+                }
+                ["holdings"] => json!(wallet.holdings(&wallet.read(|main| main.current_account()).unwrap_or_default())),
                 ["requests"] => json!(wallet.requests.list().iter().map(|r| r.origin.clone()).collect::<Vec<_>>()),
                 ["answer", answer] => match first() {
                     Some(request) if matches!(request.kind, Kind::Access(_)) => {

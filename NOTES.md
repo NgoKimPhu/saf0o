@@ -30,3 +30,7 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - Ledger and Trezor signing.
 - The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`).
 - Lattice and embedded dapp windows (owner's decision).
+
+## Outgoing requests
+Only the user's network endpoints, `coins.llama.fi` and `api.geckoterminal.com` (prices, `core/src/assets.rs`). The price
+services see token addresses, never the account.

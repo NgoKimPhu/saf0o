@@ -2,11 +2,13 @@
 
 pub mod abi;
 pub mod api;
+pub mod assets;
 pub mod chains;
 pub mod gas;
 pub mod history;
 pub mod import;
 pub mod keys;
+pub mod lock;
 pub mod message;
 pub mod operation;
 pub mod origin;
