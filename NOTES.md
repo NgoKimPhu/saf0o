@@ -1,0 +1,23 @@
+# saf0o-native
+
+Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/plans/native-migration.md`.
+
+## Layout
+- `core/`: wallet logic, no UI. `core/examples/headless.rs` drives it over stdin for tests; never give it a real profile.
+- `app/`: the Slint app. Still the phase 0 spike on fake data.
+- `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws` from `../saf0o`.
+  Build the binary first: `cargo build -p saf0o-core --example headless`.
+
+## Rules
+- The profile JSON keeps the Electron app's `main` shape, and unknown fields are preserved.
+- Protocol bytes must match the companion: `core/tests/fixtures/v3-transcript.json` is the shared fixture.
+- Scan every new crate first (OSV, release at least 14 days old). Never sign with `k256` or `p256` 0.13: their
+  `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
+
+## Differences from the Electron app, on purpose
+- A socket without a companion identity or a real web origin is refused in the HTTP upgrade (401), not after the first message.
+- Endpoints are retried from the first one after all of them failed.
+
+## Not ported
+- The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`).
+- Lattice and embedded dapp windows (owner's decision).

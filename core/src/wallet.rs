@@ -1,0 +1,278 @@
+//! The one shared object: state, open requests, chain connections and the events the rest listens to.
+
+use std::{
+    collections::HashSet,
+    io,
+    path::Path,
+    sync::{
+        Arc, Mutex, RwLock,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Duration,
+};
+
+use serde_json::Value;
+use tokio::sync::broadcast;
+
+use crate::{
+    api::pairing::Pairing,
+    chains::Chains,
+    now_ms,
+    origin::Invoker,
+    permission::Permission,
+    provider,
+    requests::{Kind, Queue, done},
+    rpc::RpcError,
+    state::{Main, Origin, OriginChain, Session, Store},
+};
+
+const SAVE_DELAY: Duration = Duration::from_secs(2);
+const SESSION_TIMEOUT_MS: u64 = 60 * 1000;
+
+#[derive(Clone, Debug)]
+pub enum Event {
+    /// Something a screen may show has changed.
+    Changed,
+    /// The selected account or its visibility changed, for all origins or only the named ones.
+    Accounts(Option<HashSet<String>>),
+    OriginChain {
+        origin_id: String,
+        chain: u64,
+    },
+    Chains,
+    CompanionRevoked(String),
+    /// A subscription message from a chain's node.
+    Node {
+        chain: u64,
+        subscription: String,
+        result: Value,
+    },
+    Block {
+        chain: u64,
+    },
+    /// The companion asked to show or hide the wallet.
+    Summon,
+}
+
+pub struct Wallet {
+    main: RwLock<Main>,
+    store: Store,
+    dirty: AtomicBool,
+    pub(crate) saving: Mutex<()>,
+    pub(crate) pairing: Pairing,
+    pub requests: Arc<Queue>,
+    pub chains: Chains,
+    events: broadcast::Sender<Event>,
+}
+
+impl Wallet {
+    /// Opens the profile in `directory` and starts connecting to the enabled chains.
+    pub fn open(directory: &Path) -> io::Result<Arc<Self>> {
+        // Fails only when a provider is installed already, which is just as good.
+        #[expect(deprecated, reason = "ring has no post-quantum key exchange; aws-lc does not cross-compile here")]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let store = Store::new(directory)?;
+        let stored = store.load()?;
+        let fresh = stored.is_none();
+        let wallet = Arc::new(Self {
+            main: RwLock::new(stored.unwrap_or_default()),
+            store,
+            dirty: AtomicBool::new(fresh),
+            saving: Mutex::default(),
+            pairing: Pairing::default(),
+            requests: Arc::default(),
+            chains: Chains::default(),
+            events: broadcast::channel(1024).0,
+        });
+        // The identity must be on disk before a companion pins it.
+        wallet.save()?;
+        wallet.sync_chains();
+        tokio::spawn(housekeeping(Arc::downgrade(&wallet)));
+        Ok(wallet)
+    }
+
+    pub fn read<T>(&self, read: impl FnOnce(&Main) -> T) -> T {
+        read(&self.main.read().unwrap())
+    }
+
+    /// Changes the state and schedules a save. The closure must not call back into the wallet.
+    pub fn update<T>(&self, change: impl FnOnce(&mut Main) -> T) -> T {
+        let result = change(&mut self.main.write().unwrap());
+        self.dirty.store(true, Ordering::Release);
+        self.emit(Event::Changed);
+        result
+    }
+
+    pub fn save(&self) -> io::Result<()> {
+        let _one_at_a_time = self.saving.lock().unwrap();
+        if !self.dirty.swap(false, Ordering::AcqRel) {
+            return Ok(());
+        }
+        let main = self.read(Main::clone);
+        self.store.save(&main).inspect_err(|_| self.dirty.store(true, Ordering::Release))
+    }
+
+    pub fn events(&self) -> broadcast::Receiver<Event> {
+        self.events.subscribe()
+    }
+
+    pub fn emit(&self, event: Event) {
+        // No listener is fine: nothing is connected and no window is open.
+        let _ = self.events.send(event);
+    }
+
+    pub fn add_account(&self, address: &str, account: Value) {
+        self.update(|main| main.accounts.insert(address.to_lowercase(), account));
+    }
+
+    pub fn select_account(&self, address: &str) {
+        self.update(|main| {
+            for (id, account) in &mut main.accounts {
+                account["active"] = id.eq_ignore_ascii_case(address).into();
+            }
+        });
+        self.emit(Event::Accounts(None));
+    }
+
+    /// Records a request from an origin and returns its id and chain. Pages the user merely visits also ask
+    /// for the chain id; those `probe` requests must not fill the list of known apps.
+    pub(crate) fn touch_origin(&self, name: &str, invoker: &Invoker, probe: bool) -> (String, u64) {
+        let id = invoker.origin_id(name);
+        let default = |main: &Main| match main.enabled_chains()[..] {
+            [first, ..] => first.id,
+            [] => 1,
+        };
+        if probe {
+            let chain = self.read(|main| main.origins.get(&id).map_or_else(|| default(main), |origin| origin.chain.id));
+            return (id, chain);
+        }
+        let now = now_ms();
+        let chain = self.update(|main| {
+            let fallback = default(main);
+            let origin = main.origins.entry(id.clone()).or_insert_with(|| Origin {
+                name: name.into(),
+                provenance: invoker.provenance().into(),
+                source_id: match invoker {
+                    Invoker::Companion { source_id } => Some(source_id.clone()),
+                    _ => None,
+                },
+                session_only: name.starts_with("Unknown"),
+                chain: OriginChain::new(fallback),
+                session: Session { requests: 0, started_at: now, ended_at: None, last_updated_at: now },
+            });
+            let session = &mut origin.session;
+            if session.ended_at.take().is_some_and(|ended| session.started_at < ended) {
+                (session.started_at, session.requests) = (now, 0);
+            }
+            session.requests += 1;
+            session.last_updated_at = now;
+            origin.chain.id
+        });
+        (id, chain)
+    }
+
+    /// Whether the origin may call `method` for the selected account right now.
+    pub fn allows(&self, origin_id: &str, method: &str, chain: Option<u64>) -> bool {
+        self.read(|main| {
+            let Some(account) = main.current_account() else { return false };
+            main.origins.contains_key(origin_id)
+                && main
+                    .permission(&account, origin_id)
+                    .is_some_and(|grant| grant.covers(&account, origin_id, method, chain, now_ms()))
+        })
+    }
+
+    /// The user's answer to an access request.
+    pub fn answer_access(&self, request_id: &str, allow: bool, remember_decline: bool) {
+        let Some(request) = self.requests.approve(request_id) else { return };
+        let Kind::Access(permission) = &request.kind else { return };
+        if allow {
+            self.grant(&request.account, permission.clone());
+        } else if remember_decline {
+            let app = serde_json::json!({ "origin": request.origin_id });
+            self.update(|main| {
+                main.blocked_apps.entry(request.account.clone()).or_default().insert(request.origin_id.clone(), app)
+            });
+        }
+        let rejected = || Err(RpcError::new(4001, "User rejected the account request"));
+        self.requests.finish(request_id, if allow { done() } else { rejected() });
+        self.emit(Event::Changed);
+    }
+
+    fn grant(&self, account: &str, permission: Permission) {
+        let origin_id = permission.handler_id.clone();
+        self.update(|main| {
+            main.permissions.entry(account.to_lowercase()).or_default().insert(origin_id.clone(), permission)
+        });
+        self.emit(Event::Accounts(Some(HashSet::from([origin_id]))));
+    }
+
+    pub fn revoke_access(&self, account: &str, origin_id: &str) {
+        self.update(|main| {
+            if let Some(granted) = main.permissions.get_mut(&account.to_lowercase()) {
+                granted.remove(origin_id);
+            }
+        });
+        self.requests.reject_unapproved(&RpcError::new(4100, "Origin access was revoked"), |request| {
+            request.origin_id == origin_id && request.account.eq_ignore_ascii_case(account)
+        });
+        self.emit(Event::Accounts(Some(HashSet::from([origin_id.to_owned()]))));
+    }
+
+    pub(crate) fn switch_origin_chain(&self, origin_id: &str, chain: u64) {
+        let previous = self.update(|main| {
+            main.origins.get_mut(origin_id).map(|origin| std::mem::replace(&mut origin.chain.id, chain))
+        });
+        if previous.is_some_and(|previous| previous != chain) {
+            self.requests.reject_unapproved(&RpcError::new(4901, "The app switched to another chain"), |request| {
+                request.origin_id == origin_id && Some(request.chain) == previous
+            });
+            self.emit(Event::OriginChain { origin_id: origin_id.into(), chain });
+        }
+    }
+
+    pub fn set_chain_enabled(self: &Arc<Self>, id: u64, on: bool) {
+        self.change_chains(|main| {
+            if let Some(chain) = main.networks.ethereum.get_mut(&id.to_string()) {
+                chain.on = on;
+            }
+        });
+    }
+
+    /// Every network change goes through here, so connections and subscribed apps follow the state.
+    pub(crate) fn change_chains(self: &Arc<Self>, change: impl FnOnce(&mut Main)) {
+        self.update(change);
+        self.sync_chains();
+        self.emit(Event::Chains);
+    }
+
+    pub(crate) fn active_chains(&self) -> Value {
+        self.read(|main| provider::active_chains(main, |id| self.chains.is_connected(id)))
+    }
+}
+
+/// Saves changes in the background and ends the sessions of apps that went quiet.
+async fn housekeeping(wallet: std::sync::Weak<Wallet>) {
+    loop {
+        tokio::time::sleep(SAVE_DELAY).await;
+        let Some(wallet) = wallet.upgrade() else { return };
+        let now = now_ms();
+        let quiet = |origin: &Origin| {
+            origin.session.ended_at.is_none()
+                && now.saturating_sub(origin.session.last_updated_at) >= SESSION_TIMEOUT_MS
+        };
+        if wallet.read(|main| main.origins.values().any(quiet)) {
+            wallet.update(|main| {
+                for origin in main.origins.values_mut().filter(|origin| quiet(origin)) {
+                    origin.session.ended_at = Some(now);
+                }
+            });
+        }
+        if wallet.dirty.load(Ordering::Acquire) {
+            let saved = tokio::task::spawn_blocking(move || wallet.save()).await;
+            if let Ok(Err(error)) = saved {
+                log::error!("could not save the profile: {error}");
+            }
+        }
+    }
+}

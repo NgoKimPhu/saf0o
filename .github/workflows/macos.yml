@@ -18,7 +18,7 @@ jobs:
         run: |
           mkdir -p out
           for renderer in software femtovg; do
-            cargo build --locked --release --no-default-features --features "$renderer"
+            cargo build --locked --release -p saf0o-native --no-default-features --features "$renderer"
             cp target/release/saf0o-native "out/$renderer"
           done
           ls -l out

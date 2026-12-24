@@ -29,16 +29,8 @@ fn build() -> Result<App, slint::PlatformError> {
     let app = App::new()?;
     app.set_accounts(model(fake_accounts()));
     app.set_changes(model(vec![
-        Change {
-            asset: "Wrapped Ether".into(),
-            amount: "− 1 WETH".into(),
-            incoming: false,
-        },
-        Change {
-            asset: "ETH".into(),
-            amount: "+ 1 ETH".into(),
-            incoming: true,
-        },
+        Change { asset: "Wrapped Ether".into(), amount: "− 1 WETH".into(), incoming: false },
+        Change { asset: "ETH".into(), amount: "+ 1 ETH".into(), incoming: true },
     ]));
     app.set_review(Review {
         origin: "workshop.example".into(),
@@ -84,11 +76,7 @@ fn main() -> Result<(), slint::PlatformError> {
     let weak = app.as_weak();
     tray.on_toggle(move || {
         let window = weak.unwrap();
-        let result = if window.window().is_visible() {
-            window.hide()
-        } else {
-            window.show()
-        };
+        let result = if window.window().is_visible() { window.hide() } else { window.show() };
         if let Err(error) = result {
             eprintln!("window: {error}");
         }
@@ -103,9 +91,7 @@ fn main() -> Result<(), slint::PlatformError> {
             slint::quit_event_loop().unwrap();
         });
     } else if env::var_os("SPIKE_HIDDEN").is_some() {
-        slint::Timer::single_shot(Duration::from_secs(3), move || {
-            weak.unwrap().hide().unwrap()
-        });
+        slint::Timer::single_shot(Duration::from_secs(3), move || weak.unwrap().hide().unwrap());
     }
     slint::run_event_loop_until_quit()
 }

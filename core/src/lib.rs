@@ -1,0 +1,28 @@
+//! Wallet core: state, permissions, chains and the local companion API. No UI code.
+
+pub mod api;
+pub mod chains;
+pub mod origin;
+pub mod permission;
+pub mod provider;
+pub mod requests;
+pub mod rpc;
+pub mod state;
+pub mod wallet;
+
+pub use wallet::Wallet;
+
+/// Milliseconds since the epoch, the time unit of every stored timestamp.
+pub fn now_ms() -> u64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
+}
+
+pub(crate) fn random<const N: usize>() -> [u8; N] {
+    let mut bytes = [0; N];
+    getrandom::fill(&mut bytes).expect("the OS random source failed");
+    bytes
+}
+
+pub(crate) fn hex(bytes: &[u8]) -> String {
+    alloy_primitives::hex::encode_prefixed(bytes)
+}
