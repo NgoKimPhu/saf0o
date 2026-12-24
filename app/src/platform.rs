@@ -48,6 +48,7 @@ mod system {
     use super::Area;
     use serde_json::Value;
     use std::{
+        cell::Cell,
         ffi::OsString,
         os::windows::ffi::OsStringExt,
         path::PathBuf,
@@ -213,40 +214,77 @@ mod system {
     /// Fades the whole window, text too, so the highest setting stays readable. The Electron app could fade only
     /// the background.
     pub fn set_transparency(percent: u8) {
-        unsafe extern "system" fn fade(window: HWND, alpha: LPARAM) -> i32 {
-            // SAFETY: the system passes a window of this thread.
-            unsafe {
-                let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-                // The tray icon and the clipboard have windows too, but no title.
-                if GetWindowTextLengthW(window) > 0 {
-                    SetWindowLongPtrW(window, GWL_EXSTYLE, style | WS_EX_LAYERED as isize);
-                    SetLayeredWindowAttributes(window, 0, alpha as u8, LWA_ALPHA);
-                }
-            }
-            1
+        let (window, alpha) = (own_window(), 255 - u32::from(percent.min(100)) * 80 / 100);
+        // SAFETY: a window of this thread, or none, which the calls refuse.
+        unsafe {
+            SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED as isize);
+            SetLayeredWindowAttributes(window, 0, alpha as u8, LWA_ALPHA);
         }
-        let alpha = 255 - isize::from(percent.min(100)) * 80 / 100;
-        // SAFETY: the callback matches the expected type and uses only its arguments.
-        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(fade), alpha) };
     }
 
     /// Shows only this part of the window, from the left, or all of it. The window keeps its size when a panel opens, because
     /// Windows shows a wrong picture for a moment while it resizes one.
     pub fn clip(part: Option<(i32, i32)>) -> bool {
-        unsafe extern "system" fn cut(window: HWND, part: LPARAM) -> i32 {
-            // SAFETY: `part` is the reference below, and the system owns the region after the call.
+        // Each cut makes Windows paint the window again, so do it only for a change.
+        thread_local!(static CUT: Cell<Option<(isize, Option<(i32, i32)>)>> = const { Cell::new(None) });
+        let window = own_window();
+        if !window.is_null() && CUT.replace(Some((window as isize, part))) != Some((window as isize, part)) {
+            // SAFETY: a window of this thread. The system owns the region after the call.
             unsafe {
-                if GetWindowTextLengthW(window) > 0 {
-                    let region = (*(part as *const Option<(i32, i32)>))
-                        .map_or(ptr::null_mut(), |(x, width)| CreateRectRgn(x, 0, x + width, i16::MAX.into()));
-                    SetWindowRgn(window, region, 1);
+                SetWindowSubclass(window, Some(without_title_bar), 1, 0);
+                // Makes the system ask for the style once more, now through `without_title_bar`.
+                SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE));
+                let region = part.map_or(ptr::null_mut(), |(x, width)| CreateRectRgn(x, 0, x + width, i16::MAX.into()));
+                SetWindowRgn(window, region, 1);
+            }
+        }
+        true
+    }
+
+    /// The window library gives a window without a frame the style of one with a title bar. Windows paints that bar, in the
+    /// look of Windows 95, over a window that is cut to a shape. The library sets the style again each time it shows the
+    /// window, so take the title bar out of every change, and never let Windows paint a frame.
+    unsafe extern "system" fn without_title_bar(
+        window: HWND,
+        message: u32,
+        wide: WPARAM,
+        long: LPARAM,
+        id: usize,
+        _: usize,
+    ) -> LRESULT {
+        // SAFETY: with this message `long` points to the styles, which the receiver may change.
+        unsafe {
+            match message {
+                WM_STYLECHANGING if wide as i32 == GWL_STYLE => {
+                    (*(long as *mut STYLESTRUCT)).styleNew &= !(WS_CAPTION | WS_THICKFRAME | WS_SYSMENU);
+                }
+                WM_NCPAINT => return 0,
+                // -1 stands for: do not paint the frame.
+                WM_NCACTIVATE => return DefSubclassProc(window, message, wide, -1),
+                WM_NCDESTROY => _ = RemoveWindowSubclass(window, Some(without_title_bar), id),
+                _ => {}
+            }
+            DefSubclassProc(window, message, wide, long)
+        }
+    }
+
+    /// The window of the app, by its title. The tray icon, the clipboard and the input method have windows too.
+    fn own_window() -> HWND {
+        unsafe extern "system" fn check(window: HWND, found: LPARAM) -> i32 {
+            // SAFETY: `found` is the reference below.
+            unsafe {
+                let mut title = [0; 8];
+                let length = GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
+                if String::from_utf16_lossy(&title[..length as usize]) == "Saf0o" {
+                    *(found as *mut HWND) = window;
                 }
             }
             1
         }
+        let mut found = ptr::null_mut();
         // SAFETY: the callback matches the expected type and runs only during the call.
-        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(cut), (&raw const part) as LPARAM) };
-        true
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(check), (&raw mut found) as LPARAM) };
+        found
     }
 
     /// Asks for a file: a new one to write when `name` is set, or else one to read. Blocks until the user answers.
