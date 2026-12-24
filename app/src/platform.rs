@@ -231,7 +231,8 @@ mod system {
     /// Windows shows a wrong picture for a moment while it resizes one.
     pub fn clip(part: Option<(i32, i32)>) -> bool {
         // Each cut makes Windows paint the window again, so do it only for a change.
-        thread_local!(static CUT: Cell<Option<(isize, Option<(i32, i32)>)>> = const { Cell::new(None) });
+        type Cut = (isize, Option<(i32, i32)>);
+        thread_local!(static CUT: Cell<Option<Cut>> = const { Cell::new(None) });
         let window = own_window();
         if !window.is_null() && CUT.replace(Some((window as isize, part))) != Some((window as isize, part)) {
             // SAFETY: a window of this thread. The system owns the region after the call.
