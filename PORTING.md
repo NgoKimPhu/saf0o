@@ -66,7 +66,13 @@ tests, then tick the item.
 - [ ] Updater: a signed manifest and a download (`main/updater`). The Electron one is broken, so design it new
 - [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
 
-Phase 5 (two weeks side by side, replace the install, delete Electron) waits for the owner.
+## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
+- [ ] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
+      untouched until the owner says otherwise. Show the user only what could not be read
+- [ ] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working
+- [ ] Every old setting is either used or listed here as dropped. Compare with `main/store/state/index.ts`, line by line
+
+The switch itself (replace the install, delete Electron) waits for the owner.
 
 ## Working notes
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
