@@ -1,7 +1,7 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals }
 export enum AddKind { menu, create, phrase, key, watch }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
@@ -14,7 +14,7 @@ export struct Review {
     lines: [Line], changes: [Change], warnings: [string], notes: [string], body: string,
     fee: string, fee-usd: string, problem: string, signs: bool, access: bool, editable: bool,
     signer: string, signer-address: string, locked: bool, watch: bool,
-    max-fee: string, priority: string, gas: string,
+    max-fee: string, priority: string, gas: string, unnamed: string,
 }
 export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int }
 export struct AppItem { id: string, name: string, detail: string, blocked: bool }
@@ -24,6 +24,10 @@ export struct KeyItem { address: string, name: string, signing: bool, here: bool
 export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, complete: bool }
 export struct SignerItem { id: string, name: string }
 export struct EndpointItem { id: string, name: string, status: string, on: bool }
+
+export struct ContactItem { id: string, name: string, note: string, checked: bool, known: bool }
+export struct PartyItem { address: string, name: string, detail: string }
+export struct AllowanceItem { id: string, token: string, network: string, contract: string, spender: string, amount: string, revocable: bool }
 
 component Tabs inherits Rectangle {
     in property <Page> page;
@@ -313,6 +317,7 @@ export component SendPage inherits VerticalLayout {
     callback pick(string);
     callback max();
     callback submit(string, string);
+    in property <[PartyItem]> parties;
     Header { title: "Send"; back-clicked => { root.go(Page.home); } }
     if asset == "": ListView {
         vertical-stretch: 1;
@@ -340,6 +345,21 @@ export component SendPage inherits VerticalLayout {
                 }
             }
             to := Field { label: "To"; placeholder: "0x… or the name of an account or contact"; }
+            if to.text == "" && parties.length > 0: Card {
+                height: min(parties.length, 4) * 52px;
+                ListView {
+                    for party in parties: Pressable {
+                        height: 52px; label: "Send to " + party.name + ", " + party.detail; border-radius: 8px;
+                        background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+                        clicked => { to.text = party.address; }
+                        HorizontalLayout {
+                            padding-left: 14px; padding-right: 14px; spacing: 10px;
+                            VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: party.name; overflow: elide; accessible-role: none; } }
+                            Muted { text: party.detail; accessible-role: none; }
+                        }
+                    }
+                }
+            }
             HorizontalLayout {
                 spacing: 10px;
                 Field { label: "Amount"; placeholder: "0.0"; mono: true; text <=> root.amount; horizontal-stretch: 1; accepted => { root.submit(to.text, root.amount); } }
@@ -360,6 +380,7 @@ export component ReviewPage inherits VerticalLayout {
     callback decline();
     callback never();
     callback set-fee(string, string, string);
+    callback name(string);
     property <bool> understood;
     property <bool> fees;
     changed review => { if (review.warnings.length == 0) { understood = false; } }
@@ -393,6 +414,7 @@ export component ReviewPage inherits VerticalLayout {
             if review.body != "": Card {
                 VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; } }
             }
+            if review.unnamed != "": Action { small: true; text: "Save the address as a contact"; clicked => { root.name(review.unnamed); } }
             for note in review.notes: Muted { text: note; wrap: word-wrap; }
             if review.editable: Action { small: true; text: fees ? "Hide fee settings" : "Change the fee"; clicked => { fees = !fees; } }
             if review.editable && fees: HorizontalLayout {
@@ -500,6 +522,7 @@ export component AppsPage inherits VerticalLayout {
                 VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Label { text: app.name; overflow: elide; } Muted { text: app.detail; overflow: elide; color: app.blocked ? Theme.danger : Theme.muted; } }
                 VerticalLayout { alignment: center; Action { small: true; text: app.blocked ? "Unblock" : "Disconnect"; clicked => { if (app.blocked) { root.unblock(app.id); } else { root.revoke(app.id); } } } }
             }
+            Action { text: "Token approvals of this account"; clicked => { root.go(Page.approvals); } }
             Divider {}
             Label { text: "Browsers"; font-weight: 600; }
             if companions.length == 0: Paragraph { text: "Install the Saf0o Companion extension in your browser. It asks to pair here."; }
@@ -523,6 +546,8 @@ export component SettingsPage inherits VerticalLayout {
     callback set-auto-lock(int);
     callback set-auto-hide(bool);
     callback set-left(bool);
+    in property <bool> remember;
+    callback set-remember(bool);
     Rectangle { height: 60px; Label { x: 20px; text: "Settings"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
     ScrollView {
         vertical-stretch: 1;
@@ -540,7 +565,9 @@ export component SettingsPage inherits VerticalLayout {
             Divider {}
             Toggle { text: "Hide when another window is used"; checked: auto-hide; toggled(on) => { root.set-auto-hide(on); } }
             Toggle { text: "Open on the left side of the screen"; checked: left; toggled(on) => { root.set-left(on); } }
+            Toggle { text: "Remember recent recipients"; detail: "Turning it off empties the list"; checked: remember; toggled(on) => { root.set-remember(on); } }
             Divider {}
+            Action { text: "Contacts"; clicked => { root.go(Page.contacts); } }
             Action { text: "Networks: " + networks; clicked => { root.go(Page.networks); } }
             Action { text: "Add a token"; clicked => { root.go(Page.token); } }
             Muted { text: version; }
@@ -621,4 +648,85 @@ export component WelcomePage inherits VerticalLayout {
     if message != "": Notice { text: message; ink: Theme.danger; }
     Action { primary: true; text: busy ? "Copying…" : "Copy my wallet"; enabled: !busy; clicked => { root.import(); } }
     Action { text: "Start empty"; enabled: !busy; clicked => { root.skip(); } }
+}
+
+export component ContactsPage inherits VerticalLayout {
+    in property <[ContactItem]> contacts;
+    callback go(Page);
+    callback open(ContactItem);
+    Header { title: "Contacts"; back-clicked => { root.go(Page.settings); } Action { small: true; y: 13px; text: "Add"; clicked => { root.open({}); } } }
+    if contacts.length == 0: VerticalLayout { padding: 24px; Muted { text: "Give an address a name to see that name in every review"; horizontal-alignment: center; wrap: word-wrap; } Rectangle {} }
+    if contacts.length > 0: ListView {
+        vertical-stretch: 1;
+        for contact in contacts: Pressable {
+            height: 64px; label: "Edit " + contact.name;
+            background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+            clicked => { root.open(contact); }
+            VerticalLayout {
+                padding-left: 20px; padding-right: 20px; alignment: center; spacing: 3px;
+                HorizontalLayout { Label { text: contact.name; font-weight: 600; horizontal-stretch: 1; overflow: elide; accessible-role: none; } if contact.checked: Muted { text: "Checked"; color: Theme.success; accessible-role: none; } }
+                Mono { text: contact.id; font-size: 11px; color: Theme.muted; overflow: elide; accessible-role: none; }
+            }
+        }
+    }
+}
+
+export component ContactPage inherits VerticalLayout {
+    in property <ContactItem> contact;
+    in property <string> message;
+    callback back();
+    callback save(string, string, string, bool);
+    callback remove(string);
+    property <bool> checked: contact.checked;
+    Header { title: contact.known ? "Edit contact" : "Add a contact"; back-clicked => { root.back(); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            name := Field { label: "Name"; text: contact.name; }
+            if contact.known: Mono { text: contact.id; wrap: char-wrap; }
+            address := Field { visible: !contact.known; height: contact.known ? 0 : self.preferred-height; label: "Address"; placeholder: "0x…"; mono: true; text: contact.id; }
+            note := Field { label: "Note"; text: contact.note; }
+            Check { text: "I compared the address with another source"; checked <=> root.checked; }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: "Save"; enabled: name.text != "" && address.text != ""; clicked => { root.save(address.text, name.text, note.text, root.checked); } }
+            if contact.known: Action { text: "Delete contact"; ink: Theme.danger; clicked => { root.remove(contact.id); } }
+        }
+    }
+}
+
+export component ApprovalsPage inherits VerticalLayout {
+    in property <[AllowanceItem]> items;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback refresh();
+    callback revoke(string);
+    callback clear();
+    Header { title: "Token approvals"; back-clicked => { root.go(Page.apps); } Action { small: true; y: 13px; text: busy ? "Checking…" : "Refresh"; enabled: !busy; clicked => { root.refresh(); } } }
+    if message != "": VerticalLayout { padding: 16px; Notice { text: message; ink: Theme.danger; } }
+    if items.length == 0: VerticalLayout { padding: 24px; Muted { text: "No approvals sent with this wallet"; horizontal-alignment: center; } Rectangle {} }
+    if items.length > 0: ListView {
+        vertical-stretch: 1;
+        for item in items: Rectangle {
+            height: 128px;
+            VerticalLayout {
+                padding-left: 20px; padding-right: 20px; padding-top: 12px; spacing: 6px; alignment: start;
+                HorizontalLayout { Label { text: item.token; font-weight: 600; horizontal-stretch: 1; overflow: elide; } Muted { text: item.network; } }
+                Mono { text: "Token " + item.contract; font-size: 11px; color: Theme.muted; overflow: elide; }
+                Mono { text: "For " + item.spender; font-size: 11px; color: Theme.muted; overflow: elide; }
+                HorizontalLayout {
+                    spacing: 10px;
+                    VerticalLayout { alignment: center; horizontal-stretch: 1; Mono { text: item.amount; overflow: elide; } }
+                    Action { small: true; text: "Revoke"; label: "Revoke " + item.token + " for " + item.spender; ink: Theme.danger; enabled: item.revocable && !busy; clicked => { root.revoke(item.id); } }
+                }
+            }
+            Divider { y: parent.height - 1px; }
+        }
+    }
+    VerticalLayout {
+        padding: 16px; spacing: 10px;
+        Muted { text: "Shows what this wallet approved in the last year. Collectibles and signed permits are not in the list."; wrap: word-wrap; }
+        if items.length > 0: Action { small: true; text: "Empty the list. Approvals on chain stay"; enabled: !busy; clicked => { root.clear(); } }
+    }
 }

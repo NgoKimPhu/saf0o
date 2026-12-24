@@ -8,7 +8,9 @@ use serde_json::{Value, json};
 use tokio::sync::broadcast::{Receiver, error::RecvError};
 
 use crate::{
-    Wallet, now_ms,
+    Wallet,
+    abi::Action,
+    now_ms,
     operation::{Mode, Operation},
     rpc::{RpcError, RpcResult, quantity},
     tx::Signed,
@@ -169,9 +171,18 @@ impl Wallet {
             if changed {
                 record.updated_at = now;
             }
-            let (id, state) = (record.id.clone(), record.state);
+            let (id, state, operation) = (record.id.clone(), record.state, record.operation.clone());
+            if changed {
+                self.update(|main| main.remember_recipients(&record, now));
+            }
             if self.read(|main| main.history.get(&id) != Some(&record)) {
                 self.update(|main| main.history.insert(id.clone(), record));
+            }
+            if changed {
+                self.forget_allowance_checks();
+                if operation.actions().any(|(_, action)| matches!(action, Some(Action::Approve { .. }))) {
+                    self.refresh_allowances(operation.account).await;
+                }
             }
             if changed && state != State::Pending {
                 self.emit(Event::Finished(id));
@@ -250,9 +261,13 @@ pub fn paid_fee(record: &Record) -> Option<U256> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::operation::Call;
+
+    pub(crate) fn sent(id: &str, origin: &str, operation: Operation, state: State) -> Record {
+        Record { id: id.into(), origin_id: origin.into(), operation, state, ..record(1) }
+    }
 
     fn record(calls: usize) -> Record {
         let call = Call { to: Some(Address::ZERO), value: U256::ZERO, data: Bytes::new() };

@@ -124,6 +124,15 @@ pub fn is_unlimited(amount: U256) -> bool {
     amount >= U256::from(1) << 159
 }
 
+/// Control and direction characters, and those without a width, can make a text imitate another one on screen.
+pub(crate) fn is_visible(c: char) -> bool {
+    !c.is_control()
+        && !matches!(c, '\u{ad}' | '\u{600}'..='\u{605}' | '\u{61c}' | '\u{6dd}' | '\u{70f}' | '\u{890}'..='\u{891}' | '\u{8e2}'
+            | '\u{180e}' | '\u{200b}'..='\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2060}'..='\u{206f}' | '\u{feff}'
+            | '\u{fff9}'..='\u{fffb}' | '\u{110bd}' | '\u{110cd}' | '\u{13430}'..='\u{1343f}' | '\u{1bca0}'..='\u{1bca3}'
+            | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e007f}')
+}
+
 /// Reads an ABI string result, or the bytes32 text some old tokens return.
 pub fn decode_text(data: &[u8]) -> Option<String> {
     let bytes = if data.len() == 32 {
@@ -133,12 +142,7 @@ pub fn decode_text(data: &[u8]) -> Option<String> {
         data.get(64..64usize.checked_add(length)?)?
     };
     let text = std::str::from_utf8(bytes).ok()?.trim_end_matches('\0').trim();
-    // Control and direction characters can make a token name imitate other text on screen.
-    let plain = |c: char| {
-        !c.is_control()
-            && !matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
-    };
-    (!text.is_empty() && text.chars().count() <= 64 && text.chars().all(plain)).then(|| text.into())
+    (!text.is_empty() && text.chars().count() <= 64 && text.chars().all(is_visible)).then(|| text.into())
 }
 
 #[cfg(test)]

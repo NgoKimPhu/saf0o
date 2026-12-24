@@ -233,7 +233,45 @@ fn connect(app: &App, ui: &Ui) {
         }};
     }
 
-    on!(on_navigate, |ui, app, page| ui.go(&app, page));
+    on!(on_navigate, |ui, app, page| {
+        ui.go(&app, page);
+        if page == Page::Approvals {
+            app.invoke_refresh_allowances();
+        }
+    });
+    on!(on_refresh_allowances, |ui, app| {
+        let (Some(account), wallet) = (ui.account(), ui.wallet.clone()) else { return };
+        let work = async move {
+            wallet.refresh_allowances(account).await;
+            Ok(())
+        };
+        ui.run(work, |_, _, ()| {});
+    });
+    on!(on_revoke_allowance, |ui, app, id| {
+        let (Some(account), wallet) = (ui.account(), ui.wallet.clone()) else { return };
+        ui.run(async move { wallet.propose_revocation(account, &id).await }, |ui, app, id| ui.open_review(app, &id));
+    });
+    on!(on_clear_allowances, |ui, app| if let Some(account) = ui.account() {
+        ui.wallet.clear_allowances(account);
+    });
+    on!(on_open_contact, |ui, app, contact, back| {
+        app.set_contact(contact);
+        app.set_contact_back(back);
+        ui.go(&app, Page::Contact);
+    });
+    on!(on_save_contact, |ui, app, address, name, note, checked| {
+        match ui.wallet.save_contact(&address, &name, &note, checked, app.get_contact().known) {
+            Ok(()) => ui.go(&app, app.get_contact_back()),
+            Err(error) => app.set_message(error.message.into()),
+        }
+    });
+    on!(on_remove_contact, |ui, app, id| {
+        if let Ok(address) = id.parse() {
+            ui.wallet.remove_contact(address);
+        }
+        ui.go(&app, app.get_contact_back());
+    });
+    on!(on_set_remember, |ui, app, on| ui.wallet.set_remember_recipients(on));
     on!(on_escape, |ui, app| if app.get_page() == Page::Home { ui.hide() } else { ui.go(&app, Page::Home) });
     on!(on_open_review, |ui, app, id| ui.open_review(&app, &id));
     on!(on_link, |_ui, app, url| platform::open_link(&url));
@@ -701,6 +739,9 @@ mod pictures {
                 let _ = ui.app.upgrade_in_event_loop(move |app| save(&app, &folder, name));
                 tokio::time::sleep(Duration::from_millis(200)).await;
             };
+            for (address, name) in [(to, "Bank"), (Address::repeat_byte(0x33), "Alice")] {
+                ui.wallet.save_contact(&address.to_string(), name, "", name == "Bank", false).expect("contact");
+            }
             // Let the panel react to the requests above first.
             tokio::time::sleep(Duration::from_millis(500)).await;
             for (name, page) in [
@@ -712,6 +753,9 @@ mod pictures {
                 ("settings", Page::Settings),
                 ("networks", Page::Networks),
                 ("token", Page::Token),
+                ("contacts", Page::Contacts),
+                ("contact", Page::Contact),
+                ("approvals", Page::Approvals),
                 ("welcome", Page::Welcome),
             ] {
                 step(name, Box::new(move |ui, app| ui.go(app, page))).await;

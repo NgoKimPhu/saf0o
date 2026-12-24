@@ -2,10 +2,12 @@
 
 pub mod abi;
 pub mod accounts;
+pub mod allowances;
 pub mod ambire;
 pub mod api;
 pub mod assets;
 pub mod chains;
+pub mod contacts;
 pub mod gas;
 pub mod history;
 pub mod import;
@@ -16,6 +18,7 @@ pub mod operation;
 pub mod origin;
 pub mod permission;
 pub mod provider;
+pub mod recipients;
 pub mod requests;
 pub mod rpc;
 pub mod signers;

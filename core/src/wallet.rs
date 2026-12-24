@@ -75,6 +75,7 @@ pub struct Wallet {
     /// Held while a transaction is signed and sent.
     pub(crate) sending: tokio::sync::Mutex<()>,
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
+    pub(crate) allowance_checks: Mutex<crate::allowances::Checks>,
     /// Whether a window is open. Balances and prices rest while nobody looks.
     visible: AtomicBool,
     events: broadcast::Sender<Event>,
@@ -100,6 +101,7 @@ impl Wallet {
             signers: Signers::open(directory)?,
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
+            allowance_checks: Mutex::default(),
             visible: AtomicBool::new(false),
             events: broadcast::channel(1024).0,
         });

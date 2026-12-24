@@ -7,16 +7,17 @@ line-by-line read. Paths are in `../saf0o`. Read the source and its entry in `PA
 tests, then tick the item.
 
 ## 0. Defects in what exists, found by reading the code. Fix first
-- [ ] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
-- [ ] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
-- [ ] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
+- [x] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
+- [x] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
+- [x] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
 - [ ] Never tried on Windows: the whole app. See "Known limits" in `NOTES.md`. Also measure RAM and hidden idle CPU there
       (limits: 60 MB, 0.1 % of a core). macOS showed 0.3 % with the window open, 20 to 60 s after the start.
 
 ## 1. Daily use
-- [ ] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)
-- [ ] Contacts: add, edit, delete, save a contract from a review (`main/addressBook`, `app/dash/AddressBook`)
-- [ ] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
+- [x] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)
+- [x] Contacts: add, edit, delete, save a contract from a review (`main/addressBook`, `app/dash/AddressBook`)
+- [ ] Contacts: import and export a file (`main/addressBook/files.ts`). Needs a file dialog, like the keystore import
+- [x] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
 - [ ] ENS names in Send and in reviews (`main/nebula`, `resolveEnsName`, `app/tray/Account/Requests/Ens`)
 - [ ] Desktop notifications for finished transactions (`main/notifications`, `transactionNotifications`)
 - [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
@@ -66,11 +67,11 @@ Phase 5 (two weeks side by side, replace the install, delete Electron) waits for
 ## Working notes
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
 - Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
-- Full check: `cargo clippy --workspace --all-targets`, `cargo test --workspace`, then `cargo build --workspace`,
-  `cargo build -p saf0o-core --example headless` and `node --test --test-concurrency=3 e2e/*.test.mjs`.
+- Full check: `scripts/check.sh`, about 45 s. It runs lint, unit tests and `e2e/` at the same time. Lint has its own folder,
+  `target/clippy`: the first run there compiles everything and takes 3 min.
 - Windows release: `cargo build --release -p saf0o-native --target x86_64-pc-windows-gnu`, about 2 min. Copy the exe to
   `/mnt/c/Users/phu/Saf0o-native/`. Its profile is `%APPDATA%\\saf0o-native`.
-- On 2026-12-24 WSL could not start Windows programs ("UtilAcceptVsock ... accept4 failed 110"). Do not run `wsl --shutdown`:
-  other sessions run here. Ask the owner.
+- If WSL cannot start Windows programs ("UtilAcceptVsock ... accept4 failed 110"), wait: it recovered by itself on 2026-12-24.
+  Do not run `wsl --shutdown`: other sessions run here. Ask the owner.
 - macOS CI: `gh workflow run macos.yml`. Minutes count ten times, so run it only for macOS changes.
 - Callbacks from the window run outside tokio. The `on!` macro in `app/src/main.rs` enters the runtime; keep it that way.

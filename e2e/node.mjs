@@ -5,11 +5,11 @@ import path from 'node:path'
 
 const root = path.resolve(import.meta.dirname, '../..')
 export const electron = createRequire(path.join(root, 'saf0o/package.json'))
-const { keccak256 } = electron('ethers')
+const { keccak256, AbiCoder } = electron('ethers')
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [] })
+  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -27,6 +27,12 @@ const answer = (method, params) => {
       return chain.estimate
     case 'eth_getLogs': return chain.logs
     case 'eth_call':
+      if (params[0].data.startsWith('0x82ad56cb')) {
+        const [calls] = AbiCoder.defaultAbiCoder().decode(['(address,bool,bytes)[]'], '0x' + params[0].data.slice(10))
+        const results = calls.map(([to, , data]) => [true, answer(method, [{ to, data }])])
+        return AbiCoder.defaultAbiCoder().encode(['(bool,bytes)[]'], [results])
+      }
+      if (params[0].data.startsWith('0xdd62ed3e')) return '0x' + word(chain.allowance)
       if (params[0].data.startsWith('0xc066a5b1')) return '0x' + word(chain.privileges[params[0].data.slice(-40)] ?? 0)
       return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
     case 'eth_simulateV1':

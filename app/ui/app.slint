@@ -4,8 +4,8 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage } from "pages.slint";
-export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem }
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, ContactsPage, ContactPage, ApprovalsPage } from "pages.slint";
+export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem }
 
 export component App inherits Window {
     title: "Saf0o";
@@ -53,6 +53,20 @@ export component App inherits Window {
     in-out property <string> notice;
     in-out property <bool> busy;
 
+    in property <[ContactItem]> contacts;
+    in-out property <ContactItem> contact;
+    in-out property <Page> contact-back: Page.contacts;
+    in property <[PartyItem]> parties;
+    in property <[AllowanceItem]> allowances;
+    in property <bool> remember;
+
+    callback open-contact(ContactItem, Page);
+    callback save-contact(string, string, string, bool);
+    callback remove-contact(string);
+    callback refresh-allowances();
+    callback revoke-allowance(string);
+    callback clear-allowances();
+    callback set-remember(bool);
     callback navigate(Page);
     callback open-review(string);
     callback send(string);
@@ -125,13 +139,14 @@ export component App inherits Window {
             import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
         }
         if page == Page.send: SendPage {
-            width: 100%; height: 100%; assets: root.assets; asset <=> root.asset; chosen: root.chosen; amount <=> root.amount; message: root.message; busy: root.busy;
+            width: 100%; height: 100%; assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } pick(key) => { root.send(key); } max => { root.send-max(); } submit(to, amount) => { root.submit-send(to, amount); }
         }
         if page == Page.review: ReviewPage {
             width: 100%; height: 100%; review: root.review; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } approve(password, ok) => { root.approve(password, ok); }
             decline => { root.decline(false); } never => { root.decline(true); } set-fee(m, p, g) => { root.set-fee(m, p, g); }
+            name(address) => { root.open-contact({ id: address }, Page.review); }
         }
         if page == Page.activity: ActivityPage {
             width: 100%; height: 100%; items: root.activity; message: root.message;
@@ -142,7 +157,7 @@ export component App inherits Window {
             go(page) => { root.navigate(page); } revoke(id) => { root.revoke(id); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
         }
         if page == Page.settings: SettingsPage {
-            width: 100%; height: 100%; auto-lock: root.auto-lock; auto-hide: root.auto-hide; left: root.left; version: root.version;
+            width: 100%; height: 100%; auto-lock: root.auto-lock; auto-hide: root.auto-hide; left: root.left; version: root.version; remember: root.remember; set-remember(on) => { root.set-remember(on); }
             networks: root.network-names.length + " on";
             go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-auto-hide(on) => { root.set-auto-hide(on); } set-left(on) => { root.set-left(on); }
         }
@@ -157,6 +172,18 @@ export component App inherits Window {
         if page == Page.token: TokenPage {
             width: 100%; height: 100%; networks: root.network-names; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } add(i, address) => { root.add-token(i, address); }
+        }
+        if page == Page.contacts: ContactsPage {
+            width: 100%; height: 100%; contacts: root.contacts;
+            go(page) => { root.navigate(page); } open(contact) => { root.open-contact(contact, Page.contacts); }
+        }
+        if page == Page.contact: ContactPage {
+            width: 100%; height: 100%; contact: root.contact; message: root.message;
+            back => { root.navigate(root.contact-back); } save(a, n, t, c) => { root.save-contact(a, n, t, c); } remove(id) => { root.remove-contact(id); }
+        }
+        if page == Page.approvals: ApprovalsPage {
+            width: 100%; height: 100%; items: root.allowances; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } refresh => { root.refresh-allowances(); } revoke(id) => { root.revoke-allowance(id); } clear => { root.clear-allowances(); }
         }
         if page == Page.welcome: WelcomePage {
             width: 100%; height: 100%; message: root.message; busy: root.busy;

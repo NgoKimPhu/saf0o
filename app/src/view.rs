@@ -5,6 +5,7 @@ use saf0o_core::{
     Wallet,
     abi::Action,
     accounts::can_sign,
+    allowances::{Allowance, Status as AllowanceStatus},
     ambire::key_change,
     assets::{Holding, format_units},
     chains::Status,
@@ -17,8 +18,8 @@ use saf0o_core::{
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AccountItem, ActivityItem, App, AppItem, AssetItem, Change, Companion, EndpointItem, Line, NetworkItem, Page,
-    RequestItem, Review, SignerItem,
+    AccountItem, ActivityItem, AllowanceItem, App, AppItem, AssetItem, Change, Companion, ContactItem, EndpointItem,
+    Line, NetworkItem, Page, PartyItem, RequestItem, Review, SignerItem,
 };
 
 pub const AUTO_LOCK: [&str; 6] = ["system", "5", "15", "60", "240", "never"];
@@ -267,6 +268,7 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             let (fee, price) = fee_text(main, &request.account, operation.chain, operation.max_fee());
             (view.fee, view.fee_usd) = (fee.into(), price);
             view.problem = operation.problem().unwrap_or_default().into();
+            view.unnamed = unnamed(main, operation).map(|address| address.to_string().into()).unwrap_or_default();
             view.max_fee = format_units(operation.fees.max, 9).into();
             view.priority = operation.fees.priority.map(|fee| format_units(fee, 9)).unwrap_or_default().into();
             view.gas = operation.gas_limits.iter().map(u64::to_string).collect::<Vec<_>>().join(", ").into();
@@ -393,6 +395,69 @@ fn apps(main: &Main, account: &str) -> Vec<AppItem> {
     apps
 }
 
+fn allowance(main: &Main, can_sign: bool, item: &Allowance) -> AllowanceItem {
+    let entry = &item.observed;
+    let amount = match item.status {
+        AllowanceStatus::Current(value) if value.is_zero() => "None".into(),
+        AllowanceStatus::Current(value) if saf0o_core::abi::is_unlimited(value) => "Unlimited".into(),
+        AllowanceStatus::Current(value) => match &item.token {
+            Some(token) => format!("{} {}", amount(value, token.decimals, 8), token.symbol),
+            None => format!("{value} units"),
+        },
+        AllowanceStatus::Unchecked => "Not checked".into(),
+        AllowanceStatus::Unavailable => "Could not read it".into(),
+        AllowanceStatus::NetworkOff => "Network off".into(),
+    };
+    let spender = main.name_of(entry.spender).map(|name| format!("{name} {}", entry.spender));
+    AllowanceItem {
+        id: entry.id.as_str().into(),
+        token: item.token.as_ref().map_or("Token", |token| &token.symbol).into(),
+        network: chain_name(main, entry.chain_id).into(),
+        contract: entry.token.to_string().into(),
+        spender: spender.unwrap_or_else(|| entry.spender.to_string()).into(),
+        amount: amount.into(),
+        revocable: can_sign && matches!(item.status, AllowanceStatus::Current(value) if !value.is_zero()),
+    }
+}
+
+/// Whom the user may want to send to: recent recipients, contacts, then the other own accounts.
+fn parties(main: &Main, contacts: &[ContactItem], selected: &str) -> Vec<PartyItem> {
+    let mut all: Vec<PartyItem> = Vec::new();
+    let mut add = |address: Address, name: Option<&str>, kind: &str| {
+        let text = SharedString::from(address.to_string());
+        if all.iter().all(|party| party.address != text) && !format!("{address:?}").eq_ignore_ascii_case(selected) {
+            let name = name.map_or_else(|| short(address), str::to_owned);
+            all.push(PartyItem {
+                address: text,
+                name: name.into(),
+                detail: format!("{kind} · {}", short(address)).into(),
+            });
+        }
+    };
+    main.recent_recipients().into_iter().for_each(|address| add(address, main.name_of(address), "Recent"));
+    for contact in contacts {
+        if let Ok(address) = contact.id.parse() {
+            add(address, Some(&contact.name), "Contact");
+        }
+    }
+    for address in main.accounts.keys().filter_map(|id| id.parse().ok()) {
+        add(address, main.name_of(address), "Your account");
+    }
+    all
+}
+
+/// The one address in a review that the user could give a name.
+fn unnamed(main: &Main, operation: &Operation) -> Option<Address> {
+    let [call] = operation.calls.as_slice() else { return None };
+    let address = match Action::decode(call) {
+        Some(Action::Transfer { to, .. }) => to,
+        Some(Action::Approve { spender, .. }) => spender,
+        Some(Action::ApproveAll { operator, .. } | Action::RevokeAll { operator, .. }) => operator,
+        None => call.to?,
+    };
+    (main.name_of(address).is_none() && address != operation.account && address != operation.sender).then_some(address)
+}
+
 /// The host of an RPC URL. The rest can hold an API key, which must not appear on screen.
 fn host(url: &str) -> String {
     let rest = url.split_once("://").map_or(url, |(_, rest)| rest);
@@ -451,6 +516,28 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         .collect();
     records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
     app.set_activity(model(records.into_iter().map(|record| activity(&main, record))));
+    let contacts: Vec<ContactItem> = wallet
+        .contacts()
+        .into_iter()
+        .map(|contact| ContactItem {
+            id: contact.address.into(),
+            name: contact.name.into(),
+            note: contact.note.into(),
+            checked: contact.provenance != saf0o_core::contacts::Provenance::Saved,
+            known: true,
+        })
+        .collect();
+    if app.get_page() == Page::Send {
+        app.set_parties(model(parties(&main, &contacts, &selected)));
+    }
+    app.set_contacts(model(contacts));
+    if app.get_page() == Page::Approvals
+        && let Ok(account) = selected.parse()
+    {
+        let can_sign = can_sign(wallet, &selected);
+        app.set_allowances(model(wallet.allowances(account).iter().map(|item| allowance(&main, can_sign, item))));
+    }
+    app.set_remember(main.rest.get("rememberRecentRecipients").is_some_and(|on| on == true));
     app.set_apps(model(apps(&main, &selected)));
     app.set_companions(model(
         main.extension_credentials

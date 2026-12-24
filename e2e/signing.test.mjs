@@ -284,6 +284,25 @@ test('a key added after the review stops a downgrade', async () => {
   assert.equal(Transaction.from(chain.mined[0]).authorizationList[0].address, '0x' + '0'.repeat(40))
 })
 
+test('an allowance is listed with its current amount and can be revoked', async () => {
+  chain.code[TOKEN] = '0x6001'
+  const sent = request('eth_sendTransaction', [{ to: TOKEN, nonce: '0x96', data: '0x095ea7b3' + word(OTHER) + word(500) }])
+  await review()
+  assert.equal(await wallet.command('approve confirmed'), null)
+  assert.match((await sent).result, /^0x/)
+  // The amount comes from the chain: the spender may have used a part of it.
+  chain.allowance = 300n
+  const [[id, status]] = await wallet.command(`allowances ${account}`)
+  assert.equal(status, 'Current(300)')
+  assert.equal(await wallet.command(`revoke-allowance ${account} ${id}`), null)
+  const { operation } = await review()
+  assert.deepEqual([operation.calls[0].to, operation.calls[0].data], [TOKEN, '0x095ea7b3' + word(OTHER) + word(0)])
+  assert.deepEqual(operation.warnings, [])
+  await wallet.command('decline')
+  chain.allowance = 0n
+  assert.match(await wallet.command(`revoke-allowance ${account} ${id}`), /no allowance/)
+})
+
 test('switching to an unconnected account offers to connect it', async () => {
   await wallet.command(`account ${OTHER}`)
   await until(() => wallet.command('requests'), (list) => list.length === 1)

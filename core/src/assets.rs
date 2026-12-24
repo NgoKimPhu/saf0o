@@ -163,7 +163,7 @@ impl Wallet {
         self.read(|main| main.holdings.get(&account.to_lowercase()).cloned().unwrap_or_default())
     }
 
-    async fn numbers(&self, chain: u64, calls: &[(Address, Bytes)]) -> RpcResult<Vec<Option<U256>>> {
+    pub(crate) async fn numbers(&self, chain: u64, calls: &[(Address, Bytes)]) -> RpcResult<Vec<Option<U256>>> {
         let mut numbers = Vec::with_capacity(calls.len());
         for part in calls.chunks(CALLS_PER_REQUEST) {
             let params = json!([{ "to": MULTICALL, "data": encode_calls(part) }, "latest"]);

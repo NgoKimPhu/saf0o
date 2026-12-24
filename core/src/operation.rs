@@ -16,6 +16,7 @@ use crate::{
     history::{Record, Sent, State},
     keys::code_hash,
     now_ms, provider,
+    recipients::{self, Familiar},
     requests::{Kind, Pending},
     rpc::{RpcError, RpcResult, parse_chain_id, quantity},
     simulate::{Change, Simulation},
@@ -727,6 +728,8 @@ impl Wallet {
                 Some(Action::Approve { token, spender, amount, .. }) if abi::is_unlimited(*amount) => {
                     warnings.push(format!("{} may take all your {}, now and later", short(*spender), name(token)))
                 }
+                // Taking a permission back is always fine.
+                Some(Action::Approve { amount, .. }) if amount.is_zero() => {}
                 Some(Action::Approve { spender, .. } | Action::ApproveAll { operator: spender, .. })
                     if has_no_code(spender) =>
                 {
@@ -742,6 +745,15 @@ impl Wallet {
             }
             if let Some(to) = call.to.filter(|to| !call.data.is_empty() && has_no_code(to)) {
                 warnings.push(format!("{} is not a contract, so the data has no effect", short(to)));
+            }
+        }
+        for address in recipients::receivers(operation) {
+            match self.read(|main| main.familiar(address, now_ms())) {
+                Familiar::Known => {}
+                Familiar::New => operation.notes.push(format!("You did not use {} before", short(address))),
+                Familiar::Lookalike => warnings.push(format!(
+                    "{address} looks like an address you used before, but it is another one. Compare every digit"
+                )),
             }
         }
         if operation.mode == Mode::Direct
@@ -955,6 +967,14 @@ impl Wallet {
                 Ok(Err(error)) => Err(error.message),
                 Err(_) => Err("The network did not answer in time".to_owned()),
             };
+            if operation.mode != Mode::Direct {
+                self.observe_allowances(operation, signed.hash);
+            } else if let Some(call) = operation.calls.get(index) {
+                self.observe_allowances(
+                    &Operation::new(operation.chain, operation.account, vec![call.clone()]),
+                    signed.hash,
+                );
+            }
             match answer {
                 Ok(()) => self.update(|main| {
                     if let Some(record) = main.history.get_mut(&request.id) {

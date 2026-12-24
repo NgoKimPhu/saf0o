@@ -55,6 +55,17 @@ async fn main() -> std::io::Result<()> {
                             .err()
                     )
                 }
+                ["allowances", account] => {
+                    let account = account.parse().expect("address");
+                    runtime.block_on(wallet.refresh_allowances(account));
+                    let show =
+                        |entry: saf0o_core::allowances::Allowance| (entry.observed.id, format!("{:?}", entry.status));
+                    json!(wallet.allowances(account).into_iter().map(show).collect::<Vec<_>>())
+                }
+                ["revoke-allowance", account, id] => {
+                    let revoked = wallet.propose_revocation(account.parse().expect("address"), id);
+                    json!(runtime.block_on(revoked).map_err(|error| error.message).err())
+                }
                 ["downgrade", account] => json!(
                     runtime
                         .block_on(wallet.propose_downgrade(1, account.parse().expect("address")))
