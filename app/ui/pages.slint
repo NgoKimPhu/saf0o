@@ -10,13 +10,14 @@ export struct RequestItem { id: string, title: string, origin: string }
 export struct Line { label: string, value: string, mono: bool }
 export struct Change { asset: string, amount: string, incoming: bool }
 export struct ApprovalItem { call: int, token: string, amount: string, unlimited: bool }
+export struct FactItem { address: string, level: string, tone: int, detail: string }
 export struct Review {
     id: string, title: string, origin: string, chain: string, button: string,
     lines: [Line], changes: [Change], warnings: [string], notes: [string], body: string,
     fee: string, fee-usd: string, problem: string, signs: bool, access: bool, editable: bool,
     signer: string, signer-address: string, locked: bool, watch: bool,
     max-fee: string, priority: string, gas: string, unnamed: string,
-    approvals: [ApprovalItem], can-split: bool, can-recheck: bool,
+    approvals: [ApprovalItem], can-split: bool, can-recheck: bool, facts: [FactItem],
 }
 export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int }
 export struct AppItem { id: string, name: string, detail: string, blocked: bool }
@@ -34,6 +35,7 @@ export struct AllowanceItem { id: string, token: string, network: string, contra
 export struct Settings {
     auto-lock: int, close-lock: bool, auto-hide: bool, left: bool, reveal: bool, launch: bool, scale: int, transparency: int, windows: bool,
     shortcut: bool, shortcut-keys: int, shortcut-key: string, shortcut-choices: [string], notify: bool, remember: bool,
+    etherscan: bool, metasleuth: bool, etherscan-key: bool,
 }
 
 component Tabs inherits Rectangle {
@@ -407,7 +409,7 @@ export component ReviewPage inherits VerticalLayout {
                 Label { text: review.origin; font-weight: 600; font-size: 15px; horizontal-stretch: 1; overflow: elide; }
                 Muted { text: review.chain; }
             }
-            Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; }
+            Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; min-width: 0px; }
             for warning in review.warnings: Notice { text: warning; }
             if review.changes.length > 0: Card {
                 VerticalLayout {
@@ -423,10 +425,23 @@ export component ReviewPage inherits VerticalLayout {
             for line in review.lines: HorizontalLayout {
                 spacing: 16px;
                 Muted { text: line.label; width: 96px; vertical-alignment: top; }
-                Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; }
+                Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
+            }
+            for fact in review.facts: HorizontalLayout {
+                spacing: 16px;
+                Muted { text: "Checked"; width: 96px; vertical-alignment: top; }
+                VerticalLayout {
+                    horizontal-stretch: 1; spacing: 3px;
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Mono { text: fact.address; horizontal-stretch: 1; overflow: elide; }
+                        Label { text: fact.level; font-size: 13px; font-weight: 600; color: fact.tone == 3 ? Theme.danger : fact.tone == 2 ? Theme.warning : fact.tone == 1 ? Theme.success : Theme.muted; }
+                    }
+                    if fact.detail != "": Muted { text: fact.detail; wrap: word-wrap; }
+                }
             }
             if review.body != "": Card {
-                VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; } }
+                VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; min-width: 0px; } }
             }
             for approval in review.approvals: HorizontalLayout {
                 spacing: 8px;
@@ -569,6 +584,7 @@ export component SettingsPage inherits VerticalLayout {
     callback set-scale(int);
     callback set-transparency(int);
     callback set-shortcut(bool, int, string);
+    callback set-key(string, string);
     Rectangle { height: 60px; Label { x: 20px; text: "Settings"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
     ScrollView {
         vertical-stretch: 1;
@@ -604,6 +620,16 @@ export component SettingsPage inherits VerticalLayout {
             Label { text: "Privacy and notices"; font-weight: 600; }
             Toggle { text: "Tell me when a transaction finishes"; checked: settings.notify; toggled(on) => { root.set-flag("transactionNotifications", on); } }
             Toggle { text: "Remember recent recipients"; detail: "Turning it off empties the list"; checked: settings.remember; toggled(on) => { root.set-flag("rememberRecentRecipients", on); } }
+            Divider {}
+            Label { text: "Address checks"; font-weight: 600; }
+            Paragraph { font-size: 13px; text: "Each review asks these services about its addresses, so they see which ones you use."; }
+            Toggle { text: "Labels and risk from MetaSleuth"; detail: "It refuses this app at the moment"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
+            Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
+            if settings.etherscan: HorizontalLayout {
+                spacing: 8px;
+                key := Field { label: "Etherscan API key"; secret: true; placeholder: settings.etherscan-key ? "Saved" : ""; horizontal-stretch: 1; accepted => { root.set-key("etherscan", self.text); self.text = ""; } }
+                VerticalLayout { alignment: end; Action { height: 42px; text: key.text == "" && settings.etherscan-key ? "Remove" : "Save"; enabled: key.text != "" || settings.etherscan-key; clicked => { root.set-key("etherscan", key.text); key.text = ""; } } }
+            }
             Muted { text: version; }
         }
     }

@@ -7,6 +7,7 @@ use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
 use serde_json::Value;
 
 use crate::{
+    secrets::{self, Secrets, is_key},
     signers::{Stored, os},
     state::{Main, Store},
 };
@@ -31,10 +32,18 @@ const DROPPED: [&str; 13] = [
     "walletCallBatches",
 ];
 
+/// Name here, file and format of the API keys the old app stored.
+const SERVICE_KEYS: [(&str, &str, &str); 2] = [
+    (secrets::ETHERSCAN, ".etherscan-v2-api-key.json", "saf0o-contract-verification-credential-payload"),
+    (secrets::ALCHEMY, ".alchemy-api-key.json", "saf0o-token-import-credential-payload"),
+];
+
 /// A profile that was read and checked, but not written yet.
 pub struct Import {
     pub main: Main,
     signers: Vec<Stored>,
+    /// API keys of outside services, by name.
+    keys: Vec<(&'static str, String)>,
     /// Signer files that could not be read. Their accounts cannot sign in the new app.
     pub unreadable: Vec<String>,
 }
@@ -67,8 +76,25 @@ pub fn read(old: &Path) -> io::Result<Import> {
         return Err(invalid("the stored wallet identity is invalid"));
     }
 
-    let mut import = Import { main, signers: vec![], unreadable: vec![] };
+    let mut import = Import { main, signers: vec![], keys: vec![], unreadable: vec![] };
     let key = std::cell::LazyCell::new(|| storage_key(old));
+    for (name, file, format) in SERVICE_KEYS {
+        if !old.join(file).exists() {
+            continue;
+        }
+        let read = || {
+            let key = key.as_ref().map_err(|error| invalid(&error.to_string()))?;
+            let payload = open_payload(&read_json(&old.join(file))?, format, &file[1..file.len() - 5], key)?;
+            payload["apiKey"].as_str().filter(|key| is_key(key)).map(str::to_owned).ok_or_else(|| invalid("no key"))
+        };
+        match read() {
+            Ok(value) => import.keys.push((name, value)),
+            Err(error) => {
+                log::error!("could not import an API key: {error}");
+                import.unreadable.push(format!("The API key of {name}"));
+            }
+        }
+    }
     let entries = match fs::read_dir(old.join("signers")) {
         Ok(entries) => entries.collect::<io::Result<Vec<_>>>()?,
         Err(error) if error.kind() == io::ErrorKind::NotFound => vec![],
@@ -127,6 +153,10 @@ impl Import {
         for signer in &self.signers {
             signer.save(&directory)?;
         }
+        let secrets = Secrets::open(new);
+        for (name, value) in &self.keys {
+            secrets.set(name, value)?;
+        }
         store.save(&self.main)
     }
 }
@@ -139,14 +169,20 @@ fn storage_key(old: &Path) -> io::Result<Vec<u8>> {
     os::unprotect(sealed.strip_prefix(b"DPAPI").ok_or_else(|| invalid("unknown storage key format"))?)
 }
 
-fn open_wrapper(file: &Value, name: &str, key: &[u8]) -> io::Result<Value> {
-    let decode = |value: &Value| {
-        value.as_str().and_then(|text| BASE64_STANDARD.decode(text).ok()).ok_or_else(|| invalid("damaged signer file"))
-    };
+fn decode(value: &Value) -> io::Result<Vec<u8>> {
+    value.as_str().and_then(|text| BASE64_STANDARD.decode(text).ok()).ok_or_else(|| invalid("damaged protected file"))
+}
+
+fn open_payload(file: &Value, format: &str, name: &str, key: &[u8]) -> io::Result<Value> {
     let payload: Value = serde_json::from_slice(&decrypt(&decode(&file["ciphertext"])?, key)?)?;
-    if payload["format"] != "saf0o-os-protected-signer-payload" || payload["version"] != 1 || payload["name"] != name {
-        return Err(invalid("the protected signer belongs to another file"));
+    if payload["format"] != format || payload["version"] != 1 || payload["name"] != name {
+        return Err(invalid("the protected data belongs to another file"));
     }
+    Ok(payload)
+}
+
+fn open_wrapper(file: &Value, name: &str, key: &[u8]) -> io::Result<Value> {
+    let payload = open_payload(file, "saf0o-os-protected-signer-payload", name, key)?;
     Ok(serde_json::from_slice(&decode(&payload["bytes"])?)?)
 }
 

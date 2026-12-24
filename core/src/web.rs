@@ -1,0 +1,140 @@
+//! The only way out besides the user's own network nodes: a short list of fixed hosts. A mistake elsewhere, or in
+//! a dependency that uses this, cannot send data to another place. `clippy.toml` forbids other HTTP clients.
+
+use std::time::Duration;
+
+use reqwest::{Client, Method, StatusCode, redirect::Policy};
+use serde_json::Value;
+use url::Url;
+
+const HOSTS: [&str; 13] = [
+    "api.etherscan.io",
+    "api.g.alchemy.com",
+    "api.geckoterminal.com",
+    "api.github.com",
+    "chainlist.org",
+    "coins.llama.fi",
+    "data.trezor.io",
+    "extension.blocksec.com",
+    "github.com",
+    "lb.drpc.org",
+    "release-assets.githubusercontent.com",
+    "sourcify.dev",
+    "tokens.uniswap.org",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Problem {
+    /// Not one of our hosts, or not https.
+    Forbidden,
+    /// The server gave this status.
+    Status(StatusCode),
+    TooLarge,
+    /// No answer, or not the expected kind.
+    Failed,
+}
+
+pub struct Ask<'a> {
+    pub method: Method,
+    pub url: Url,
+    pub headers: &'a [(&'static str, &'a str)],
+    pub body: Option<String>,
+    pub limit: usize,
+    pub timeout: Duration,
+}
+
+impl<'a> Ask<'a> {
+    /// A plain request. The URL is one of ours, with encoded parts.
+    pub fn get(url: &str) -> Result<Self, Problem> {
+        let url = Url::parse(url).map_err(|_| Problem::Forbidden)?;
+        let timeout = Duration::from_secs(10);
+        Ok(Self { method: Method::GET, url, headers: &[], body: None, limit: 1024 * 1024, timeout })
+    }
+
+    pub fn limit(mut self, bytes: usize) -> Self {
+        self.limit = bytes;
+        self
+    }
+
+    pub fn post(mut self, headers: &'a [(&'static str, &'a str)], body: String) -> Self {
+        (self.method, self.headers, self.body) = (Method::POST, headers, Some(body));
+        self
+    }
+
+    /// Errors never contain the URL: it can hold a key or an address.
+    pub async fn bytes(self) -> Result<(StatusCode, Vec<u8>), Problem> {
+        if !allowed(&self.url) {
+            log::error!("a request to an unlisted host was stopped");
+            return Err(Problem::Forbidden);
+        }
+        let client = client(self.timeout).ok_or(Problem::Failed)?;
+        #[cfg(debug_assertions)]
+        let url = redirected(self.url);
+        #[cfg(not(debug_assertions))]
+        let url = self.url;
+        let mut request = client.request(self.method, url);
+        for (name, value) in self.headers {
+            request = request.header(*name, *value);
+        }
+        if let Some(body) = self.body {
+            request = request.body(body);
+        }
+        let mut response = request.send().await.map_err(|_| Problem::Failed)?;
+        let (status, mut bytes) = (response.status(), Vec::new());
+        while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Failed)? {
+            if bytes.len() + chunk.len() > self.limit {
+                return Err(Problem::TooLarge);
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        Ok((status, bytes))
+    }
+
+    pub async fn json(self) -> Result<Value, Problem> {
+        let (status, bytes) = self.bytes().await?;
+        if !status.is_success() {
+            return Err(Problem::Status(status));
+        }
+        serde_json::from_slice(&bytes).map_err(|_| Problem::Failed)
+    }
+}
+
+/// The end-to-end tests answer for the outside services. Release builds do not contain this.
+#[cfg(debug_assertions)]
+fn redirected(url: Url) -> Url {
+    let Ok(fake) = std::env::var("SAF0O_FAKE_WEB") else { return url };
+    let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
+    let place = format!("{fake}/{}{}{query}", url.host_str().unwrap_or_default(), url.path());
+    Url::parse(&place).expect("SAF0O_FAKE_WEB is a URL")
+}
+
+fn allowed(url: &Url) -> bool {
+    url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(|host| HOSTS.contains(&host))
+}
+
+/// Never follows a redirect: it could lead to any host.
+#[expect(clippy::disallowed_methods, reason = "the one place that makes HTTP clients")]
+pub(crate) fn client(timeout: Duration) -> Option<Client> {
+    Client::builder().redirect(Policy::none()).timeout(timeout).build().ok()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_listed_hosts_can_be_reached() {
+        let ok = |url: &str| allowed(&Url::parse(url).unwrap());
+        assert!(ok("https://coins.llama.fi/prices"));
+        for bad in [
+            "http://coins.llama.fi/",
+            "https://coins.llama.fi.evil.example/",
+            "https://coins.llama.fi@evil.example/",
+            "https://coins.llama.fi:8443/",
+            "https://evil.example/?coins.llama.fi",
+            "https://127.0.0.1/",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
+}

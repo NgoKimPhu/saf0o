@@ -8,7 +8,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, beforeEach, test } from 'node:test'
 
-import { chain, electron, listen, pointAt, reset, until, word } from './node.mjs'
+import { chain, electron, listen, listenWeb, pointAt, reset, until, web, word } from './node.mjs'
 
 const WebSocket = electron('ws')
 const { Transaction, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
@@ -21,7 +21,7 @@ const OTHER = '0x' + '22'.repeat(20)
 const AMBIRE = '0x5A7FC11397E9a8AD41BF10bf13F22B0a63f96f6d'
 const DELEGATED = '0xef0100' + AMBIRE.slice(2).toLowerCase()
 
-let directory, server, wallet, socket, account
+let directory, outside, server, wallet, socket, account
 const waiting = new Map()
 
 const start = async () => {
@@ -47,6 +47,7 @@ const receipt = (hash, status) => ({ transactionHash: hash, status, blockHash: '
 before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'saf0o-e2e-'))
   server = await listen()
+  outside = await listenWeb()
   wallet = await start()
   await wallet.stop()
   const file = path.join(directory, 'state.json')
@@ -70,6 +71,7 @@ after(async () => {
   socket.close()
   await wallet.stop()
   server.close()
+  outside.close()
   await rm(directory, { recursive: true })
 })
 
@@ -369,4 +371,31 @@ test('switching to an unconnected account offers to connect it', async () => {
   await wallet.command('answer yes')
   assert.deepEqual((await until(() => request('eth_accounts'), ({ result }) => result.length)).result, [OTHER])
   await wallet.command(`account ${account}`)
+})
+
+test('a review names the contract, explains the call and warns about a flagged address', async () => {
+  const target = '0x' + '5a'.repeat(20)
+  const { Interface } = electron('ethers')
+  const contract = new Interface(['function stake(address pool, uint256 shares)'])
+  chain.code[target] = '0x60'
+  await wallet.command('service-key etherscan ABCDEFGHIJKLMNOP1234')
+  await wallet.command('set metasleuthLabels true')
+  web.replies = {
+    'sourcify.dev/server/v2/contract/1/': { match: 'match', abi: JSON.parse(contract.formatJson()), compilation: { name: 'Staking' } },
+    'api.etherscan.io/v2/api': ({ action }) => ({ status: '0', message: action === 'txlist' ? 'No transactions found' : 'NOTOK', result: action === 'txlist' ? [] : 'Max rate limit reached' }),
+    'extension.blocksec.com/api/v1/address-label': (_, { addresses }) => [{ address: addresses[0], label: 'Fake_Phishing1' }],
+    'extension.blocksec.com/api/v1/address-risk-score': (_, { address }) => ({ address, risk: 5 })
+  }
+  const data = contract.encodeFunctionData('stake', [OTHER, 7])
+  const sent = request('eth_sendTransaction', [{ from: account, to: target, data }])
+  await review()
+  const seen = await until(() => wallet.command(`insight ${target}`), (seen) => seen?.contracts.length && !seen.standing.includes('Waiting'))
+  assert.match(seen.standing, /^Assessed\(Danger/)
+  assert.deepEqual(seen.contracts, ['Staking'])
+  assert.deepEqual(seen.calls, [['stake', [['pool', OTHER], ['shares', '7']], true]])
+  await wallet.command('decline')
+  assert.equal((await sent).error.code, 4001)
+  web.replies = {}
+  await wallet.command('set metasleuthLabels false')
+  await wallet.command('service-key etherscan ')
 })

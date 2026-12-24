@@ -26,8 +26,10 @@ tests, then tick the item.
       keeps its tray icon private (`main/notifications`, `transactionNotifications`)
 - [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
 - [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
-- [ ] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`, `main/inspector`)
-- [ ] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
+- [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
+- [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
+- [ ] Owner decides: MetaSleuth refuses this app with a Cloudflare bot check (seen 2026-12-24; plain `curl` gets an answer).
+      It is off by default. Do not disguise the app to get in. Drop it, or use BlockSec's paid API with a key
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
@@ -42,7 +44,7 @@ tests, then tick the item.
 - [ ] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`)
 - [ ] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`)
 - [ ] App details, per-app chain, muted warnings (`app/dash/Dapps/DappDetails`, `mute`)
-- [ ] Outbound allowlist (`main/egress`)
+- [x] Outbound allowlist (`main/egress`): `core/src/web.rs`, and `clippy.toml` forbids other HTTP clients
 - [ ] The sweep, and contract-account signature checks (`main/provider/managedSweep.ts`, `main/signatures/erc1271.ts`)
 
 ## 4. Networks and tokens

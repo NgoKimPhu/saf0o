@@ -7,6 +7,9 @@ const root = path.resolve(import.meta.dirname, '../..')
 export const electron = createRequire(path.join(root, 'saf0o/package.json'))
 const { keccak256, AbiCoder, namehash } = electron('ethers')
 
+// Nothing may ask the real services. `listenWeb` puts a fake one here.
+process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
+
 export const chain = {}
 export const reset = () =>
   Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, ens: {}, reverse: {} })
@@ -52,6 +55,24 @@ const answer = (method, params) => {
     case 'eth_getTransactionReceipt': return chain.receipts[params[0]] ?? null
     default: throw { code: -32601, message: method }
   }
+}
+
+/** Answers for outside services by `host/path`. Tests fill `web`; everything else fails. */
+export const web = { replies: {}, asked: [] }
+export const listenWeb = async () => {
+  const server = createServer(async (incoming, response) => {
+    let body = ''
+    for await (const chunk of incoming) body += chunk
+    const url = new URL(incoming.url, 'http://x')
+    web.asked.push({ place: url.pathname.slice(1), query: Object.fromEntries(url.searchParams), body })
+    const reply = Object.entries(web.replies).find(([place]) => url.pathname.slice(1).startsWith(place))?.[1]
+    const value = typeof reply === 'function' ? reply(Object.fromEntries(url.searchParams), body && JSON.parse(body)) : reply
+    if (value === undefined) response.statusCode = 404
+    response.end(JSON.stringify(value ?? null))
+  }).listen(0, '127.0.0.1')
+  await new Promise((resolve) => server.once('listening', resolve))
+  process.env.SAF0O_FAKE_WEB = `http://127.0.0.1:${server.address().port}`
+  return server
 }
 
 /** Starts the node. Returns the HTTP server. */

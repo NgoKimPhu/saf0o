@@ -36,6 +36,29 @@ pub struct TypedRequest {
     pub warnings: Vec<String>,
 }
 
+impl TypedRequest {
+    /// Who gets a permission or tokens, and then the token contracts. Empty when the data is for another network.
+    pub(crate) fn parties(&self, chain: u64) -> Vec<Address> {
+        let (domain, message) = (&self.typed.data["domain"], &self.typed.data["message"]);
+        let id = &domain["chainId"];
+        let id = parse_quantity(id).or_else(|| id.as_str()?.parse().ok()).or(id.as_u64().map(U256::from));
+        let kind = self.typed.data["primaryType"].as_str().unwrap_or_default();
+        if id != Some(U256::from(chain)) || !(kind.starts_with("Permit") || kind.ends_with("WithAuthorization")) {
+            return vec![];
+        }
+        let mut found = vec![&message["spender"], &message["to"]];
+        for list in [&message["details"], &message["permitted"]] {
+            match list {
+                Value::Array(items) => found.extend(items.iter().map(|item| &item["token"])),
+                item => found.push(&item["token"]),
+            }
+        }
+        found.push(&domain["verifyingContract"]);
+        let address = |value: &Value| value.as_str().and_then(|text| text.parse().ok());
+        found.into_iter().filter_map(address).filter(|address| *address != abi::PERMIT2).collect()
+    }
+}
+
 fn is_account(value: &Value, account: Address) -> bool {
     value.as_str().is_some_and(|text| text.starts_with("0x") && text.parse() == Ok(account))
 }
@@ -213,7 +236,9 @@ impl Wallet {
     }
 
     async fn ask(self: &Arc<Self>, call: &Call<'_>, kind: Kind) -> RpcResult {
-        let waiter = self.requests.push(self.pending(call.origin_id, call.chain, kind));
+        let pending = self.pending(call.origin_id, call.chain, kind);
+        self.look_into(&pending);
+        let waiter = self.requests.push(pending);
         self.emit(Event::Request);
         waiter.wait().await
     }

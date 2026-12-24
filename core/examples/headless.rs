@@ -70,6 +70,34 @@ async fn main() -> std::io::Result<()> {
                     let found = runtime.block_on(wallet.resolve_name(name));
                     json!(found.map_or_else(|error| error.message, |address| format!("{address:?}").to_lowercase()))
                 }
+                ["service-key", name, value] => json!(wallet.secrets.set(name, value).map_err(|e| e.to_string()).err()),
+                ["set", name, value] => {
+                    wallet.set_setting(name, serde_json::from_str(value).expect("JSON"));
+                    json!(true)
+                }
+                ["insight", address] => {
+                    use saf0o_core::insight;
+                    let address = address.parse().expect("address");
+                    json!(first().map(|request| {
+                        let account = request.account.parse().expect("address");
+                        let standing = wallet.read(|main| wallet.standing(main, request.chain, account, address));
+                        let contracts = wallet.contracts(request.chain, address);
+                        let calls = match &request.kind {
+                            Kind::Operation(operation) => operation
+                                .calls
+                                .iter()
+                                .map(|call| {
+                                    insight::explain(&contracts, &call.data).map(|(function, values, published)| {
+                                        json!([function.name, insight::arguments(&function.inputs, &values), published])
+                                    })
+                                })
+                                .collect(),
+                            _ => vec![],
+                        };
+                        let names: Vec<_> = contracts.iter().map(|contract| &contract.name).collect();
+                        json!({ "standing": format!("{standing:?}"), "contracts": names, "calls": calls })
+                    }))
+                }
                 ["check-again"] => {
                     let id = first().map(|request| request.id).unwrap_or_default();
                     json!(runtime.block_on(wallet.check_again(&id)).map_err(|error| error.message).err())

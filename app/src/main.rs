@@ -583,6 +583,13 @@ fn connect(app: &App, ui: &Ui) {
             app.set_message("Another app uses this shortcut. Choose another one".into());
         }
     });
+    on!(on_set_key, |ui, app, name, value| {
+        app.set_message(SharedString::new());
+        if let Err(error) = ui.wallet.secrets.set(&name, value.trim()) {
+            app.set_message(slint::format!("Could not save the key: {error}"));
+        }
+        view::refresh(&app, &ui.wallet);
+    });
     on!(on_limit_approval, |ui, app, call, amount| {
         let id = app.get_review().id.to_string();
         let Some(Kind::Operation(operation)) = ui.wallet.requests.get(&id).map(|request| request.kind) else { return };
@@ -862,6 +869,13 @@ mod pictures {
             };
             let sent = ui.wallet.propose(Operation::new(1, account, vec![transfer(None, to, one)])).await;
             let allowed = ui.wallet.propose(Operation::new(1, account, vec![approval])).await;
+            // Lido's stETH: a verified contract behind a proxy.
+            let stake = saf0o_core::operation::Call {
+                to: Some("0xae7ab96520DE3A18E5e111B5EaAb095312D7fE84".parse().expect("address")),
+                value: one,
+                data: format!("0xa1903eab{:0>64}", "").parse().expect("hex"),
+            };
+            let called = ui.wallet.propose(Operation::new(1, account, vec![stake])).await;
             let permission = saf0o_core::permission::Permission::new(
                 &account.to_string(),
                 vec![1, 8453],
@@ -946,9 +960,12 @@ mod pictures {
             )
             .await;
             step("settings-normal", Box::new(|_, app| app.invoke_set_scale(0))).await;
-            for (name, id) in
-                [("review-send", sent), ("review-approval", allowed), ("review-access", Ok("access".into()))]
-            {
+            for (name, id) in [
+                ("review-send", sent),
+                ("review-approval", allowed),
+                ("review-call", called),
+                ("review-access", Ok("access".into())),
+            ] {
                 match id {
                     Ok(id) => step(name, Box::new(move |ui, app| ui.open_review(app, &id))).await,
                     Err(error) => eprintln!("{name}: {}", error.message),

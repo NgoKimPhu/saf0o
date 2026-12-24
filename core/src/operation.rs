@@ -530,6 +530,7 @@ impl Wallet {
             return Err(RpcError::new(4100, "Origin is not authorized"));
         }
         let pending = self.pending(call.origin_id, operation.chain, Kind::Operation(Box::new(operation)));
+        self.look_into(&pending);
         let waiter = self.requests.push(pending);
         self.emit(Event::Request);
         waiter.wait().await
@@ -541,6 +542,7 @@ impl Wallet {
         let origin = crate::origin::Invoker::Internal.origin_id("saf0o-internal");
         let pending = self.pending(&origin, operation.chain, Kind::Operation(Box::new(operation)));
         let id = pending.id.clone();
+        self.look_into(&pending);
         let waiter = self.requests.push(pending);
         tokio::spawn(waiter.wait());
         self.emit(Event::Request);

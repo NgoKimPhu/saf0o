@@ -96,6 +96,7 @@ export component App inherits Window {
     callback set-scale(int);
     callback set-transparency(int);
     callback set-shortcut(bool, int, string);
+    callback set-key(string, string);
     callback limit-approval(int, string);
     callback split-batch();
     callback check-again();
@@ -164,7 +165,7 @@ export component App inherits Window {
             width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message;
             networks: root.network-names.length + " on";
             go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-flag(name, on) => { root.set-flag(name, on); } set-left(on) => { root.set-left(on); }
-            set-scale(i) => { root.set-scale(i); } set-transparency(i) => { root.set-transparency(i); } set-shortcut(on, keys, key) => { root.set-shortcut(on, keys, key); }
+            set-scale(i) => { root.set-scale(i); } set-transparency(i) => { root.set-transparency(i); } set-shortcut(on, keys, key) => { root.set-shortcut(on, keys, key); } set-key(name, value) => { root.set-key(name, value); }
         }
         if page == Page.networks: NetworksPage {
             width: 100%; height: 100%; networks: root.networks;

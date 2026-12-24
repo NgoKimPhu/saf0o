@@ -10,9 +10,11 @@ use saf0o_core::{
     assets::{Holding, format_units},
     chains::Status,
     history::{Record, State, paid_fee},
+    insight::{self, Facts, Gap, Level, Standing},
     now_ms,
     operation::{Mode, Operation, short},
     requests::{Kind, Pending},
+    secrets,
     state::Main,
 };
 use serde_json::{Value, json};
@@ -20,7 +22,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
-    EndpointItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem,
+    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem,
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -148,7 +150,88 @@ pub fn title(main: &Main, operation: &Operation) -> String {
     }
 }
 
-fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
+fn clipped(text: &str) -> String {
+    text.char_indices().nth(1200).map_or_else(|| text.into(), |(end, _)| format!("{}…", &text[..end]))
+}
+
+/// How other services judge the addresses of a request.
+fn judged(wallet: &Wallet, main: &Main, request: &Pending) -> Vec<FactItem> {
+    let Ok(account) = request.account.parse() else { return vec![] };
+    let item = |address: Address| {
+        let (level, tone, detail) = match wallet.standing(main, request.chain, account, address) {
+            Standing::Yours => return None,
+            Standing::Waiting => ("Checking…", 0, String::new()),
+            Standing::Assessed(level, facts) => {
+                let (level, tone) = match level {
+                    Level::Danger => ("Dangerous", 3),
+                    Level::Caution => ("Be careful", 2),
+                    Level::Unknown => ("Unknown", 0),
+                    Level::Trusted => ("Known service", 1),
+                };
+                (level, tone, facts_text(&facts))
+            }
+        };
+        Some(FactItem { address: short(address).into(), level: level.into(), tone, detail: detail.into() })
+    };
+    insight::targets(request).into_iter().filter_map(item).collect()
+}
+
+fn facts_text(facts: &Facts) -> String {
+    let mut parts = Vec::new();
+    if let Some(Ok(Some(label))) = &facts.label {
+        parts.push(format!("MetaSleuth calls it \"{label}\""));
+    }
+    match facts.risk {
+        Some(Ok(risk @ 1..)) => parts.push(format!("Risk {risk} of 5")),
+        Some(Ok(_)) if matches!(facts.label, Some(Ok(None))) => parts.push("MetaSleuth does not know it".into()),
+        _ => {}
+    }
+    match facts.created {
+        Some(Ok(Some(created))) => parts.push(format!("Contract, made {}", ago(created * 1000))),
+        Some(Ok(None)) => parts.push("Not a contract on this network".into()),
+        _ => {}
+    }
+    match &facts.verified {
+        Some(Ok(Some(name))) => parts.push(format!("Public source code, named \"{name}\"")),
+        Some(Ok(None)) => parts.push("Its source code is not public".into()),
+        _ => {}
+    }
+    if let Some(Ok(usage)) = &facts.usage {
+        parts.push(match (usage.transactions, usage.more) {
+            (0, _) => "Never used".into(),
+            (count, true) => format!("Its last {count} transactions come from {} accounts", usage.senders),
+            (count, false) => format!("{count} transactions from {} accounts", usage.senders),
+        });
+    }
+    if let Some(Ok(yours)) = &facts.yours {
+        parts.push(match yours.count {
+            0 => format!("Not in your last {} transactions", yours.scanned),
+            count => format!("{count} of your last {} transactions went there", yours.scanned),
+        });
+    }
+    let gaps =
+        [facts.created.and_then(Result::err), facts.usage.as_ref().and_then(|usage| usage.as_ref().err().copied())];
+    if let Some(gap) = gaps.into_iter().flatten().next() {
+        parts.push(format!("Etherscan: {}", gap_text(gap)));
+    }
+    if let Some(Err(gap)) = facts.risk {
+        parts.push(format!("MetaSleuth: {}", gap_text(gap)));
+    }
+    parts.join(". ")
+}
+
+fn gap_text(gap: Gap) -> &'static str {
+    match gap {
+        Gap::NoKey => "add an API key in Settings",
+        Gap::BadKey => "refused the API key",
+        Gap::Network => "does not cover this network",
+        Gap::Refused => "refuses this app",
+        Gap::Busy => "too many requests, try later",
+        Gap::Failed => "no answer",
+    }
+}
+
+fn operation_lines(wallet: &Wallet, main: &Main, operation: &Operation) -> (Vec<Line>, String) {
     let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
     let (symbol, decimals) = coin(main, operation.chain);
     let mut lines = Vec::new();
@@ -184,10 +267,22 @@ fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
                 lines.push(line("To", call.to.map_or("New contract".into(), |to| receiver(main, operation, to)), true))
             }
         }
-        if !call.data.is_empty() && action.is_none() {
-            let data = call.data.to_string();
-            let shown = data.get(..1200).map_or(data.clone(), |start| format!("{start}…"));
-            body.push_str(&format!("{shown}\n({} bytes)\n", call.data.len()));
+        let contracts = call.to.map(|to| wallet.contracts(operation.chain, to)).unwrap_or_default();
+        let explained = insight::explain(&contracts, &call.data).filter(|_| action.is_none());
+        if let Some((function, values, published)) = &explained {
+            let known = contracts.iter().find(|contract| contract.functions.contains(function)).filter(|_| *published);
+            let source =
+                known.map_or("a common function".into(), |contract| format!("{}, {}", contract.name, contract.source));
+            lines.push(line("Function", format!("{}\nSource: {source}", function.name), false));
+            let arguments = insight::arguments(&function.inputs, values);
+            body.extend(arguments.iter().map(|(name, value)| format!("{name}: {}\n", clipped(value))));
+        } else if action.is_none()
+            && let Some(contract) = contracts.first()
+        {
+            lines.push(line("Contract", format!("{}\nSource: {}", contract.name, contract.source), false));
+        }
+        if !call.data.is_empty() && action.is_none() && explained.is_none() {
+            body.push_str(&format!("{}\n({} bytes)\n", clipped(&call.data.to_string()), call.data.len()));
         }
     }
     if operation.sender != operation.account {
@@ -258,7 +353,7 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             view.warnings = model(typed.warnings.iter().map(SharedString::from));
         }
         Kind::Operation(operation) => {
-            let (lines, body) = operation_lines(main, operation);
+            let (lines, body) = operation_lines(wallet, main, operation);
             signer = Some(operation.sender);
             view.title = title(main, operation).into();
             view.button = if operation.warnings.is_empty() { "Sign and send" } else { "Sign anyway" }.into();
@@ -293,6 +388,7 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             view.gas = operation.gas_limits.iter().map(u64::to_string).collect::<Vec<_>>().join(", ").into();
         }
     }
+    view.facts = model(judged(wallet, main, request));
     if let Some(signer) = signer {
         view.signer = main.name_of(signer).map_or_else(|| short(signer), str::to_owned).into();
         view.signer_address = short(signer).into();
@@ -554,6 +650,9 @@ fn settings(main: &Main, shortcut: &Value) -> Settings {
         shortcut_choices: model(names),
         notify: on("transactionNotifications", true),
         remember: on("rememberRecentRecipients", false),
+        etherscan: on("etherscanReputation", true),
+        metasleuth: on("metasleuthLabels", false),
+        ..Settings::default()
     }
 }
 
@@ -699,7 +798,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     }
 
     app.set_unlocked(wallet.signers.list().iter().any(|signer| !signer.locked));
-    app.set_settings(settings(&main, &shortcut));
+    app.set_settings(Settings { etherscan_key: wallet.secrets.has(secrets::ETHERSCAN), ..settings(&main, &shortcut) });
     let candidate = wallet.pairing_candidate();
     app.set_pairing_browser(candidate.as_ref().map(|candidate| candidate.browser).unwrap_or_default().into());
     app.set_pairing_code(candidate.map(|candidate| candidate.code).unwrap_or_default().into());

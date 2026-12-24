@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
-use crate::{Wallet, operation::Token, rpc::RpcResult, state::Main, wallet::Event};
+use crate::{Wallet, operation::Token, rpc::RpcResult, state::Main, wallet::Event, web};
 
 /// The same address on every supported network.
 const MULTICALL: Address = address!("cA11bde05977b3631167028862bE2a173976CA11");
@@ -21,7 +21,6 @@ const REFRESH: Duration = Duration::from_secs(60);
 const PRICE_REFRESH: Duration = Duration::from_secs(5 * 60);
 /// How often the whole token list is checked, to find tokens the account received.
 const DISCOVERY: Duration = Duration::from_secs(30 * 60);
-const MAX_PRICE_BYTES: usize = 1024 * 1024;
 /// A pool with less than this can be moved to any price.
 const MIN_RESERVE_USD: f64 = 10_000.0;
 
@@ -261,7 +260,7 @@ impl Wallet {
         let mut prices = HashMap::new();
         for part in first.into_iter().collect::<Vec<_>>().chunks(75) {
             let url = format!("https://coins.llama.fi/prices/current/{}", part.join(","));
-            if let Some(reply) = self.fetch_json(&url).await {
+            if let Some(reply) = prices_from(&url).await {
                 prices.extend(llama_prices(&reply));
             }
         }
@@ -278,7 +277,7 @@ impl Wallet {
             for part in tokens.chunks(30) {
                 let list = part.join(",");
                 let url = format!("https://api.geckoterminal.com/api/v2/networks/{network}/tokens/multi/{list}");
-                if let Some(reply) = self.fetch_json(&url).await {
+                if let Some(reply) = prices_from(&url).await {
                     prices.extend(gecko_prices(&reply, name));
                 }
             }
@@ -295,24 +294,10 @@ impl Wallet {
             }
         });
     }
+}
 
-    /// The only requests besides the user's own network endpoints. Both hosts are fixed.
-    async fn fetch_json(&self, url: &str) -> Option<Value> {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(10))
-            .build()
-            .ok()?;
-        let mut response = client.get(url).send().await.ok()?.error_for_status().ok()?;
-        let mut body = Vec::new();
-        while let Some(chunk) = response.chunk().await.ok()? {
-            if body.len() + chunk.len() > MAX_PRICE_BYTES {
-                return None;
-            }
-            body.extend_from_slice(&chunk);
-        }
-        serde_json::from_slice(&body).ok()
-    }
+async fn prices_from(url: &str) -> Option<Value> {
+    web::Ask::get(url).ok()?.json().await.ok()
 }
 
 fn valid(price: &f64) -> bool {

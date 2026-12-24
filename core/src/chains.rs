@@ -20,6 +20,7 @@ use crate::{
     rpc::{RpcError, RpcResult, quantity},
     state::{Chain, Endpoint},
     wallet::Event,
+    web,
 };
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
@@ -196,11 +197,7 @@ async fn connect(wallet: &Weak<Wallet>, chain: u64, target: &str) -> RpcResult<N
         tokio::spawn(run_socket(wallet.clone(), chain, socket, receiver));
         Node::Socket(sender)
     } else {
-        let client = reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(REQUEST_TIMEOUT)
-            .build()
-            .map_err(|error| failed(&error))?;
+        let client = web::client(REQUEST_TIMEOUT).ok_or_else(|| failed(&""))?;
         Node::Http { client, url: target.into() }
     };
     let id = node.request("eth_chainId", json!([])).await?;
@@ -322,8 +319,7 @@ async fn run_socket<S>(
 pub async fn verify_rpc(urls: &[String], expected: u64) -> Result<String, &'static str> {
     let mut wrong_chain = false;
     for url in urls {
-        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(RETRY).build();
-        let Ok(client) = client else { continue };
+        let Some(client) = web::client(RETRY) else { continue };
         let node = Node::Http { client, url: url.as_str().into() };
         match node.request("eth_chainId", json!([])).await {
             Ok(id) if id == quantity(expected) => return Ok(url.clone()),

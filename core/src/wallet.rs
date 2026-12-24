@@ -18,6 +18,7 @@ use tokio::sync::broadcast;
 use crate::{
     api::pairing::Pairing,
     chains::Chains,
+    insight::Insights,
     now_ms,
     operation::Token,
     origin::Invoker,
@@ -25,6 +26,7 @@ use crate::{
     provider,
     requests::{Kind, Pending, Queue, done},
     rpc::RpcError,
+    secrets::Secrets,
     signers::Signers,
     state::{Main, Origin, OriginChain, Session, Store},
 };
@@ -74,6 +76,9 @@ pub struct Wallet {
     pub requests: Arc<Queue>,
     pub chains: Chains,
     pub signers: Signers,
+    /// API keys of outside services.
+    pub secrets: Secrets,
+    pub(crate) insights: Insights,
     /// Held while a transaction is signed and sent.
     pub(crate) sending: tokio::sync::Mutex<()>,
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
@@ -103,6 +108,8 @@ impl Wallet {
             requests: Arc::default(),
             chains: Chains::default(),
             signers: Signers::open(directory)?,
+            secrets: Secrets::open(directory),
+            insights: Insights::default(),
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
             allowance_checks: Mutex::default(),

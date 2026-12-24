@@ -7,11 +7,13 @@ pub mod ambire;
 pub mod api;
 pub mod assets;
 pub mod chains;
+pub mod codec;
 pub mod contacts;
 pub mod ens;
 pub mod gas;
 pub mod history;
 pub mod import;
+pub mod insight;
 pub mod keys;
 pub mod lock;
 pub mod message;
@@ -22,12 +24,14 @@ pub mod provider;
 pub mod recipients;
 pub mod requests;
 pub mod rpc;
+pub mod secrets;
 pub mod signers;
 pub mod simulate;
 pub mod state;
 pub mod tx;
 pub mod typed_data;
 pub mod wallet;
+pub mod web;
 
 pub use wallet::Wallet;
 

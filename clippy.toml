@@ -1,1 +1,2 @@
 large-error-threshold = 256
+disallowed-methods = [{ path = "reqwest::Client::builder", reason = "use web::Ask, which has the list of allowed hosts" }, { path = "reqwest::Client::new", reason = "use web::Ask, which has the list of allowed hosts" }, { path = "reqwest::get", reason = "use web::Ask, which has the list of allowed hosts" }]
