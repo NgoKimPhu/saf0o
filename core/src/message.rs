@@ -217,6 +217,12 @@ fn parse_typed(method: &str, params: &Value, account: Address) -> RpcResult<Type
     Ok(typed)
 }
 
+pub(crate) fn typed_request(method: &str, params: &Value, account: Address, chain: u64) -> RpcResult<TypedRequest> {
+    let typed = parse_typed(method, params, account)?;
+    let warnings = authority_warnings(&typed, chain);
+    Ok(TypedRequest { typed, method: method.into(), warnings })
+}
+
 impl Wallet {
     pub(crate) async fn sign_message(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
         let account = self.signing_account()?;
@@ -237,9 +243,8 @@ impl Wallet {
 
     pub(crate) async fn sign_typed_data(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
         let method = call.request.method.clone();
-        let typed = parse_typed(&method, &call.request.params, self.signing_account()?)?;
-        let warnings = authority_warnings(&typed, call.chain);
-        self.ask(call, Kind::TypedData(TypedRequest { typed, method, warnings })).await
+        let request = typed_request(&method, &call.request.params, self.signing_account()?, call.chain)?;
+        self.ask(call, Kind::TypedData(request)).await
     }
 
     async fn ask(self: &Arc<Self>, call: &Call<'_>, kind: Kind) -> RpcResult {

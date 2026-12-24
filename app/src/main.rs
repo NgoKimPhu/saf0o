@@ -31,9 +31,11 @@ use saf0o_core::{
     keys::Secret,
     networks,
     operation::Operation,
+    publish,
     requests::Kind,
     rpc::{RpcError, RpcResult},
     state::{Main, write_private},
+    tools,
     wallet::Event,
 };
 use serde_json::{Value, json};
@@ -89,6 +91,21 @@ fn read_file(path: &Path, limit: u64) -> RpcResult<Vec<u8>> {
     let file = fs::File::open(path).map_err(file_error)?;
     file.take(limit + 1).read_to_end(&mut bytes).map_err(file_error)?;
     if bytes.len() as u64 > limit { Err(failed("The file is too large")) } else { Ok(bytes) }
+}
+
+fn file_name(path: &Path) -> SharedString {
+    path.file_name().map(|name| name.to_string_lossy().as_ref().into()).unwrap_or_default()
+}
+
+/// Asks for the results while somebody may be waiting for them.
+fn follow_publications(ui: &Ui) {
+    let wallet = ui.wallet.clone();
+    ui.runtime.spawn(async move {
+        for _ in 0..12 {
+            wallet.refresh_publications().await;
+            tokio::time::sleep(Duration::from_secs(5)).await;
+        }
+    });
 }
 
 fn read_text(path: &Path) -> RpcResult<String> {
@@ -387,6 +404,9 @@ fn connect(app: &App, ui: &Ui) {
         ui.go(&app, page);
         if page == Page::Approvals {
             app.invoke_refresh_allowances();
+        }
+        if page == Page::Publish {
+            follow_publications(ui);
         }
     });
     on!(on_refresh_allowances, |ui, app| {
@@ -741,6 +761,90 @@ fn connect(app: &App, ui: &Ui) {
         ui.wallet.remove_limits(&account, &app.get_chosen_app().id, chain);
         app.set_limits(Limits { block: true, ..Limits::default() });
         app.set_message("The limits are removed".into());
+    });
+    on!(on_inspect, |ui, _app, text, index, to| {
+        let (Some(chain), wallet) = (ui.chain_at(index), ui.wallet.clone()) else { return };
+        let work = async move {
+            let to = Some(to.trim()).filter(|to| !to.is_empty()).map(parse_address).transpose()?;
+            wallet.inspect(&text, chain, to).await
+        };
+        ui.run(work, |_, _, ()| {});
+    });
+    let code: Arc<Mutex<Option<String>>> = Arc::default();
+    let chosen = code.clone();
+    on!(on_choose_code, |ui, app| {
+        let chosen = chosen.clone();
+        ui.compute(
+            move |_| {
+                *chosen.lock().unwrap() = None;
+                let Some(path) = platform::choose_file("Choose a compiled contract", None) else {
+                    return Ok(SharedString::new());
+                };
+                *chosen.lock().unwrap() = Some(tools::creation_code(&read_text(&path)?)?);
+                Ok(file_name(&path))
+            },
+            |_, app, name| app.set_deploy_file(name),
+        );
+    });
+    on!(on_submit_deploy, |ui, app, pasted, arguments, amount, index| {
+        let (Some(chain), wallet) = (ui.chain_at(index), ui.wallet.clone()) else { return };
+        let code = code.lock().unwrap().clone().filter(|_| !app.get_deploy_file().is_empty());
+        let code = code.unwrap_or_else(|| pasted.into());
+        let decimals = view::coin(&ui.wallet.read(Main::clone), chain).1;
+        let work = async move {
+            let amount = if amount.trim().is_empty() { Some(U256::ZERO) } else { parse_units(amount.trim(), decimals) };
+            let amount = amount.ok_or_else(|| failed("Enter an amount"))?;
+            wallet.deploy(chain, &code, &arguments, amount).await
+        };
+        ui.run(work, |ui, app, id| ui.open_review(app, &id));
+    });
+    let source: Arc<tokio::sync::Mutex<Option<publish::Source>>> = Arc::default();
+    let read = source.clone();
+    on!(on_choose_source, |ui, app| {
+        let read = read.clone();
+        ui.compute(
+            move |_| {
+                let mut read = read.blocking_lock();
+                *read = None;
+                let Some(path) = platform::choose_file("Choose the build file", None) else { return Ok(None) };
+                let mut files = vec![read_file(&path, publish::MAX_FILE)?];
+                // Hardhat 3 puts the output of `name.json` into `name.output.json` beside it.
+                let output = path.with_extension("output.json");
+                if output.is_file() {
+                    files.push(read_file(&output, publish::MAX_FILE)?);
+                }
+                let source = publish::Source::read(&files)?;
+                let shown = (
+                    slint::format!("{}, {} source files", file_name(&path), source.files),
+                    source.contracts.iter().map(SharedString::from).collect::<Vec<_>>(),
+                    SharedString::from(source.compiler.as_deref().unwrap_or_default()),
+                );
+                *read = Some(source);
+                Ok(Some(shown))
+            },
+            |_, app, shown| {
+                let (file, contracts, compiler) = shown.unwrap_or_default();
+                app.set_publish_contracts(slint::ModelRc::new(slint::VecModel::from(contracts)));
+                app.set_publish_compiler(compiler);
+                app.set_publish_file(file);
+            },
+        );
+    });
+    on!(on_publish, |ui, _app, index, address, contract, compiler, arguments, etherscan| {
+        let (Some(chain), wallet, source) = (ui.chain_at(index), ui.wallet.clone(), source.clone()) else { return };
+        let work = async move {
+            let form = publish::Form {
+                chain,
+                address: parse_address(&address)?,
+                contract: contract.trim().into(),
+                compiler: compiler.trim().into(),
+                arguments: arguments.into(),
+                etherscan,
+            };
+            let source = source.lock().await;
+            wallet.publish_source(&form, source.as_ref().ok_or_else(|| failed("Choose the build file again"))?).await
+        };
+        ui.run(work, |ui, _, ()| follow_publications(ui));
     });
     on!(on_load_sweep, |ui, app, index| {
         let (Some(chain), Some(account)) = (ui.chain_at(index), ui.account()) else { return };
@@ -1262,6 +1366,9 @@ mod pictures {
                 ("backup", Page::Backup),
                 ("app", Page::App),
                 ("sweep", Page::Sweep),
+                ("inspect", Page::Inspect),
+                ("deploy", Page::Deploy),
+                ("publish", Page::Publish),
                 ("new-network", Page::NewNetwork),
                 ("welcome", Page::Welcome),
             ] {
@@ -1274,6 +1381,21 @@ mod pictures {
                     app.invoke_generate();
                     app.set_page(Page::Add);
                     view::refresh(app, &ui.wallet);
+                }),
+            )
+            .await;
+            let pasted = format!("0xa9059cbb{:0>64}{:064x}", "11".repeat(20), 250_000_000);
+            let _ = ui.wallet.inspect(&pasted, 1, Some(usdc)).await;
+            step("inspect-result", Box::new(|ui, app| ui.go(app, Page::Inspect))).await;
+            step(
+                "publish-file",
+                Box::new(|ui, app| {
+                    app.set_publish_file("Token.json, 4 source files".into());
+                    app.set_publish_compiler("0.8.30+commit.73712a01".into());
+                    app.set_publish_contracts(slint::ModelRc::new(slint::VecModel::from(vec![
+                        "src/Token.sol:Token".into(),
+                    ])));
+                    ui.go(app, Page::Publish);
                 }),
             )
             .await;

@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem } from "pages.slint";
 export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -106,6 +106,17 @@ export component App inherits Window {
     in-out property <Limits> limits;
     in-out property <int> sweep-network;
     in-out property <[SweepItem]> sweep-items;
+    in-out property <Review> inspected;
+    in-out property <string> deploy-file;
+    in-out property <string> publish-file;
+    in-out property <[string]> publish-contracts;
+    in-out property <string> publish-compiler;
+    in property <[PublicationItem]> publications;
+    callback inspect(string, int, string);
+    callback choose-code();
+    callback submit-deploy(string, string, string, int);
+    callback choose-source();
+    callback publish(int, string, string, string, string, bool);
     callback open-app(AppItem);
     callback switch-app-network(int);
     callback load-limits(int);
@@ -219,6 +230,20 @@ export component App inherits Window {
         if page == Page.sweep: SweepPage {
             width: 100%; height: 100%; networks: root.network-names; network <=> root.sweep-network; items <=> root.sweep-items; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } load(index) => { root.load-sweep(index); } submit(index, to) => { root.submit-sweep(index, to); }
+        }
+        if page == Page.inspect: InspectPage {
+            width: 100%; height: 100%; networks: root.network-names; review: root.inspected; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } inspect(text, index, to) => { root.inspect(text, index, to); }
+        }
+        if page == Page.deploy: DeployPage {
+            width: 100%; height: 100%; networks: root.network-names; file: root.deploy-file; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } choose => { root.choose-code(); } submit(code, arguments, amount, index) => { root.submit-deploy(code, arguments, amount, index); }
+        }
+        if page == Page.publish: PublishPage {
+            width: 100%; height: 100%; networks: root.network-names; file: root.publish-file; contracts: root.publish-contracts; compiler <=> root.publish-compiler;
+            etherscan-key: root.settings.etherscan-key; items: root.publications; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } choose => { root.choose-source(); }
+            publish(index, address, contract, compiler, arguments, etherscan) => { root.publish(index, address, contract, compiler, arguments, etherscan); }
         }
         if page == Page.settings: SettingsPage {
             width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message;

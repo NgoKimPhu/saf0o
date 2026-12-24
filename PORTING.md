@@ -57,9 +57,9 @@ tests, then tick the item.
 - Dropped: collectibles (`app/tray/Account/Inventory`). Nothing in the old app fills that screen
 
 ## 5. Tools
-- [ ] Deploy a contract (`main/deployment`, `app/dash/Deployment`)
-- [ ] Contract verification (`main/contractVerification`, `app/dash/ContractVerification`)
-- [ ] Transaction and calldata inspector (`main/inspector`, `app/dash/Inspector`)
+- [x] Deploy a contract: `core/src/tools.rs`. The normal review shows gas, simulation and the future address
+- [x] Contract verification: `core/src/publish.rs`, on Sourcify and with the user's key on Etherscan. Tested with fake services; no real contract was published
+- [x] Transaction and calldata inspector: `core/src/tools.rs`. It shows the normal review, outside the queue, so nothing can approve it
 - [x] Command palette (`app/dash/Command`): it is only the title bar of the old control window. Each page here has its own
 - [x] Local HTTP API and paired native clients: `core/src/api/http.rs`, `native_auth.rs`
 

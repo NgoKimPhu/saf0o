@@ -11,7 +11,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { chain, electron, listen, listenWeb, pointAt, reset, until, web, word } from './node.mjs'
 
 const WebSocket = electron('ws')
-const { Transaction, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
+const { Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
 
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
 const PASSWORD = 'correct-horse'
@@ -537,4 +537,86 @@ test('dRPC simulates when the node cannot, but only with a key', async () => {
   assert.deepEqual([await changes(), drpc()], [[], 0])
   await wallet.command('service-key drpc EMPTYKEY123456789012,GOODKEY1234567890123')
   assert.deepEqual([await changes(), drpc()], [['0x9'], 2])
+})
+
+test('a contract is created with its arguments, and the review names its address', async () => {
+  assert.match(await wallet.command('deploy 0x600 0x'), /pairs/)
+  assert.match(await wallet.command(`deploy 0x${'00'.repeat(49153)} 0x`), /49153 bytes/)
+  assert.equal(await wallet.command('deploy 0x6001 0xAB'), null)
+  const { operation } = await review()
+  assert.equal(await wallet.command('approve confirmed'), null)
+  const sent = Transaction.from(chain.mined[0])
+  assert.deepEqual([sent.to, sent.data], [null, '0x6001ab'])
+  const address = getCreateAddress(sent)
+  assert.ok(operation.notes.some((note) => note.includes(address)), 'the address follows from the nonce that is signed')
+})
+
+test('the inspector explains a pasted request, and nothing can approve it', async () => {
+  const paste = (value, to = '-') => wallet.command(`inspect ${(typeof value === 'string' ? value : JSON.stringify(value)).replaceAll(' ', '\\u0020')} ${to}`)
+  const data = '0xa9059cbb' + word(OTHER) + word(9)
+  const bare = await paste(data, TOKEN)
+  assert.deepEqual([bare.operation.calls[0].to, bare.operation.tokens[TOKEN].symbol], [TOKEN, 'USDX'])
+  assert.match((await paste(data)).error, /contract/)
+
+  const stranger = '0x' + '77'.repeat(20)
+  const call = { jsonrpc: '2.0', id: 1, method: 'eth_call', params: [{ from: stranger, to: TOKEN, input: data }, '0x5'] }
+  const seen = await paste(call)
+  assert.equal(seen.operation.account, stranger)
+  assert.ok(seen.operation.notes.some((note) => /block 0x5/.test(note)))
+  // Another network than any that is on: still readable, only not simulated.
+  assert.ok((await paste({ to: TOKEN, data, chainId: '0x2105' })).operation.notes.some((note) => /Not simulated/.test(note)))
+
+  const permit = {
+    types: { EIP712Domain: [{ name: 'name', type: 'string' }], Permit: [{ name: 'owner', type: 'address' }, { name: 'spender', type: 'address' }, { name: 'value', type: 'uint256' }, { name: 'nonce', type: 'uint256' }, { name: 'deadline', type: 'uint256' }] },
+    primaryType: 'Permit', domain: { name: 'USDX' },
+    message: { owner: stranger, spender: OTHER, value: String(2n ** 256n - 1n), nonce: '0', deadline: String(2n ** 256n - 1n) }
+  }
+  assert.ok((await paste(permit)).warnings.length > 0)
+  assert.match((await paste({ method: 'personal_sign', params: [] })).error, /personal_sign/)
+  assert.deepEqual(await wallet.command('requests'), [])
+  assert.equal(await wallet.command('review'), null)
+})
+
+test('source code leaves only when it is the code on chain, and its state is followed', async () => {
+  const id = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
+  const file = path.join(directory, 'build.json')
+  await writeFile(file, JSON.stringify({
+    id: '1', solcLongVersion: '0.8.30+commit.73712a01',
+    input: { language: 'Solidity', sources: { 'src/A.sol': { content: 'contract A {}' } }, settings: { optimizer: { enabled: true, runs: 7 } } },
+    output: { contracts: { 'src/A.sol': { A: { evm: { deployedBytecode: { object: '6001' } } } } } }
+  }))
+  const publish = (where = '-') => wallet.command(`publish ${file} ${TOKEN} src/A.sol:A ${where}`)
+  const out = () => web.asked.filter(({ body }) => body.includes('contract'))
+  web.asked.length = 0
+  assert.match(await publish(), /no contract/)
+  chain.code[TOKEN] = '0x6002'
+  assert.match(await publish(), /other code/)
+  chain.code[TOKEN] = '0x6001'
+  assert.match(await publish('etherscan'), /API key/)
+  assert.equal(out().length, 0, 'a refused publication must not send the source')
+
+  await wallet.command('service-key etherscan ETHERSCANKEY12345678901234567890AB')
+  const status = { isJobCompleted: false, verificationId: id, contract: { chainId: '1', address: TOKEN, match: null } }
+  web.replies = {
+    'sourcify.dev/server/v2/verify/1/': { httpStatus: 202, reply: { verificationId: id } },
+    [`sourcify.dev/server/v2/verify/${id}`]: () => status,
+    'api.etherscan.io/v2/api': ({ action }) => action === 'verifysourcecode'
+      ? { status: '1', message: 'OK', result: 'guid12345678' }
+      : { status: '1', message: 'OK', result: 'Pass - Verified' }
+  }
+  assert.equal(await publish('etherscan'), null)
+  const [first, second] = out()
+  const [sourcify, etherscan] = first.place.startsWith('sourcify') ? [first, second] : [second, first]
+  assert.equal(sourcify.place, `sourcify.dev/server/v2/verify/1/${TOKEN}`)
+  assert.equal(JSON.parse(sourcify.body).contractIdentifier, 'src/A.sol:A')
+  const fields = new URLSearchParams(etherscan.body)
+  assert.deepEqual([fields.get('compilerversion'), fields.get('runs'), fields.get('optimizationUsed')], ['v0.8.30+commit.73712a01', '7', '1'])
+
+  const states = async () => Object.fromEntries((await wallet.command('publications'))[0].destinations.map((place) => [place.destination, place.status]))
+  assert.deepEqual(await states(), { sourcify: 'checking', 'etherscan-direct': 'verified' })
+  Object.assign(status, { isJobCompleted: true, contract: { ...status.contract, match: 'exact_match' }, externalVerifications: { blockscout: { explorerUrl: 'https://eth.blockscout.com/address/x' } } })
+  assert.equal((await states()).sourcify, 'published')
+  const [job] = await wallet.command('publications')
+  assert.equal(job.destinations.find(({ destination }) => destination === 'blockscout-forwarded').explorerUrl, 'https://eth.blockscout.com/address/x')
+  assert.ok(!JSON.stringify(job).includes('contract A {}'), 'the source is not stored')
 })

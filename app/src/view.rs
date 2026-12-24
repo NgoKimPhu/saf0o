@@ -23,7 +23,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
-    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem, TokenItem,
+    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, PublicationItem, RequestItem, Review, Settings,
+    SignerItem, TokenItem,
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -70,7 +71,7 @@ fn chain_name(main: &Main, chain: u64) -> String {
     main.chain(chain).map_or_else(|| format!("Network {chain}"), |chain| chain.name.clone())
 }
 
-fn coin(main: &Main, chain: u64) -> (String, u8) {
+pub fn coin(main: &Main, chain: u64) -> (String, u8) {
     let currency = main.networks_meta.ethereum.get(&chain.to_string()).map(|meta| &meta["nativeCurrency"]);
     let symbol = currency.and_then(|currency| currency["symbol"].as_str()).unwrap_or("ETH");
     let decimals = currency.and_then(|currency| currency["decimals"].as_u64()).unwrap_or(18);
@@ -414,6 +415,35 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
     view
 }
 
+fn publication(main: &Main, job: &saf0o_core::publish::Job) -> PublicationItem {
+    let place = |place: &saf0o_core::publish::Place| Line {
+        label: match place.destination.as_str() {
+            "sourcify" => "Sourcify",
+            "blockscout-forwarded" => "Blockscout",
+            "routescan-forwarded" => "Routescan",
+            _ => "Etherscan",
+        }
+        .into(),
+        value: match place.status.as_str() {
+            "checking" => "Being checked",
+            "published" | "verified" => "Published",
+            "already-published" | "already-verified" => "Was published already",
+            "rejected" => "Refused",
+            "unavailable" => "No answer. Publish again later",
+            "needs-api-key" => "Refused the API key",
+            "not-submitted" => "Not sent",
+            _ => "Sent, the result is unknown",
+        }
+        .into(),
+        mono: false,
+    };
+    PublicationItem {
+        title: job.contract_identifier.rsplit(':').next().unwrap_or_default().into(),
+        detail: format!("{} · {}", chain_name(main, job.chain()), job.address()).into(),
+        places: model(job.destinations.iter().filter(|place| place.status != "not-submitted").map(place)),
+    }
+}
+
 /// Id of the signer that holds an address, and whether it is locked. An unlocked one comes first.
 pub fn signer_of(wallet: &Wallet, address: Address) -> Option<(String, bool)> {
     let mut signers = wallet.signers.list();
@@ -564,6 +594,8 @@ fn record_lines(main: &Main, id: &str) -> Vec<Line> {
             let block =
                 sent.receipt.as_ref().and_then(|receipt| saf0o_core::gas::parse_quantity(&receipt["blockNumber"]));
             lines.extend(block.map(|block| line("Block", block.to_string(), true)));
+            let contract = sent.receipt.as_ref().and_then(|receipt| receipt["contractAddress"].as_str());
+            lines.extend(contract.map(|address| line("Contract", address.into(), true)));
             lines.extend(sent.error.clone().map(|error| line("Problem", error, false)));
         }
     } else if let Some(seen) = main.seen.iter().find(|seen| format!("{}:{}", seen.account, seen.hash) == id) {
@@ -889,6 +921,14 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         }
     }
 
+    if app.get_page() == Page::Inspect {
+        let shown =
+            wallet.inspected().map(|request| Review { problem: Default::default(), ..review(wallet, &main, &request) });
+        app.set_inspected(shown.unwrap_or_default());
+    }
+    if app.get_page() == Page::Publish {
+        app.set_publications(model(wallet.publications().iter().map(|job| publication(&main, job))));
+    }
     app.set_activity(model(activities(&main, &selected, app.get_activity_filter())));
     if app.get_page() == Page::Record {
         app.set_record(model(record_lines(&main, &app.get_record_id())));

@@ -1,7 +1,7 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
@@ -24,6 +24,7 @@ export struct AppItem { id: string, name: string, detail: string, blocked: bool 
 export struct NetworkForm { id: string, name: string, symbol: string, decimals: string, explorer: string, nodes: string, testnet: bool }
 export struct TokenItem { chain: string, network: string, address: string, name: string, detail: string, on: bool }
 export struct Limits { known: bool, block: bool, contracts: string, spenders: string, coins: string, tokens: string, until: string }
+export struct PublicationItem { title: string, detail: string, places: [Line] }
 export struct SweepItem { key: string, text: string, amount: string, on: bool }
 export struct Companion { id: string, name: string }
 export struct NetworkItem { id: string, name: string, detail: string, on: bool }
@@ -403,6 +404,46 @@ export component SendPage inherits VerticalLayout {
     }
 }
 
+/// What a request does. The review and the inspector show the same.
+component ReviewBody inherits VerticalLayout {
+    in property <Review> review;
+    spacing: 16px;
+    Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; min-width: 0px; }
+    for warning in review.warnings: Notice { text: warning; }
+    if review.changes.length > 0: Card {
+        VerticalLayout {
+            padding: 18px; spacing: 14px;
+            Muted { text: "Expected changes"; }
+            for change in review.changes: HorizontalLayout {
+                spacing: 12px;
+                Label { text: change.asset; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
+                Mono { text: change.amount; font-size: 17px; color: change.incoming ? Theme.success : Theme.warning; }
+            }
+        }
+    }
+    for line in review.lines: HorizontalLayout {
+        spacing: 16px;
+        Muted { text: line.label; width: 96px; vertical-alignment: top; }
+        Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
+    }
+    for fact in review.facts: HorizontalLayout {
+        spacing: 16px;
+        Muted { text: "Checked"; width: 96px; vertical-alignment: top; }
+        VerticalLayout {
+            horizontal-stretch: 1; spacing: 3px;
+            HorizontalLayout {
+                spacing: 10px;
+                Mono { text: fact.address; horizontal-stretch: 1; overflow: elide; }
+                Label { text: fact.level; font-size: 13px; font-weight: 600; color: fact.tone == 3 ? Theme.danger : fact.tone == 2 ? Theme.warning : fact.tone == 1 ? Theme.success : Theme.muted; }
+            }
+            if fact.detail != "": Muted { text: fact.detail; wrap: word-wrap; }
+        }
+    }
+    if review.body != "": Card {
+        VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; min-width: 0px; } }
+    }
+}
+
 export component ReviewPage inherits VerticalLayout {
     in property <Review> review;
     in property <string> message;
@@ -428,40 +469,7 @@ export component ReviewPage inherits VerticalLayout {
                 Label { text: review.origin; font-weight: 600; font-size: 15px; horizontal-stretch: 1; overflow: elide; }
                 Muted { text: review.chain; }
             }
-            Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; min-width: 0px; }
-            for warning in review.warnings: Notice { text: warning; }
-            if review.changes.length > 0: Card {
-                VerticalLayout {
-                    padding: 18px; spacing: 14px;
-                    Muted { text: "Expected changes"; }
-                    for change in review.changes: HorizontalLayout {
-                        spacing: 12px;
-                        Label { text: change.asset; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
-                        Mono { text: change.amount; font-size: 17px; color: change.incoming ? Theme.success : Theme.warning; }
-                    }
-                }
-            }
-            for line in review.lines: HorizontalLayout {
-                spacing: 16px;
-                Muted { text: line.label; width: 96px; vertical-alignment: top; }
-                Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
-            }
-            for fact in review.facts: HorizontalLayout {
-                spacing: 16px;
-                Muted { text: "Checked"; width: 96px; vertical-alignment: top; }
-                VerticalLayout {
-                    horizontal-stretch: 1; spacing: 3px;
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Mono { text: fact.address; horizontal-stretch: 1; overflow: elide; }
-                        Label { text: fact.level; font-size: 13px; font-weight: 600; color: fact.tone == 3 ? Theme.danger : fact.tone == 2 ? Theme.warning : fact.tone == 1 ? Theme.success : Theme.muted; }
-                    }
-                    if fact.detail != "": Muted { text: fact.detail; wrap: word-wrap; }
-                }
-            }
-            if review.body != "": Card {
-                VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; min-width: 0px; } }
-            }
+            ReviewBody { review: root.review; }
             for approval in review.approvals: HorizontalLayout {
                 spacing: 8px;
                 limit := Field { label: "Allow at most, in " + approval.token; mono: true; text: approval.unlimited ? "" : approval.amount; placeholder: "Unlimited"; horizontal-stretch: 1; accepted => { root.limit(approval.call, self.text); } }
@@ -593,7 +601,7 @@ export component RecordPage inherits VerticalLayout {
                 spacing: 16px;
                 Muted { text: line.label; width: 84px; vertical-alignment: top; }
                 Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
-                if line.label == "Hash": VerticalLayout { alignment: start; Action { small: true; text: "Copy"; clicked => { root.copy(line.value); } } }
+                if line.label == "Hash" || line.label == "Contract": VerticalLayout { alignment: start; Action { small: true; text: "Copy"; clicked => { root.copy(line.value); } } }
             }
         }
     }
@@ -717,6 +725,120 @@ component KeyField inherits HorizontalLayout {
     VerticalLayout { alignment: end; Action { height: 42px; text: key.text == "" && root.saved ? "Remove" : "Save"; enabled: key.text != "" || root.saved; clicked => { root.save(key.text); key.text = ""; } } }
 }
 
+component ToolTabs inherits Choice {
+    in property <Page> page;
+    callback go(Page);
+    options: ["Inspect", "Deploy", "Publish source"];
+    current: page == Page.inspect ? 0 : page == Page.deploy ? 1 : 2;
+    chosen(i) => { root.go(i == 0 ? Page.inspect : i == 1 ? Page.deploy : Page.publish); }
+}
+
+export component InspectPage inherits VerticalLayout {
+    in property <[string]> networks;
+    in property <Review> review;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback inspect(string, int, string);
+    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            ToolTabs { page: Page.inspect; go(page) => { root.go(page); } }
+            Paragraph { text: "See what a request does. Nothing here can sign or send it."; }
+            pasted := Field { label: "Transaction, JSON-RPC request, typed data or call data"; multiline: true; mono: true; }
+            network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
+            Muted { text: "A network named in the request comes first"; }
+            to := Field { label: "Contract, only for bare call data"; placeholder: "0x…"; mono: true; }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: busy ? "Reading…" : "Inspect"; enabled: !busy && pasted.text != ""; clicked => { root.inspect(pasted.text, network.current-index, to.text); } }
+            if review.id != "": Divider {}
+            if review.id != "": HorizontalLayout { Muted { text: review.signer != "" ? "From " + review.signer : ""; horizontal-stretch: 1; overflow: elide; } Muted { text: review.chain; } }
+            if review.id != "": ReviewBody { review: root.review; }
+            if review.id != "" && review.fee != "": HorizontalLayout { Muted { text: "Network fee, at most"; horizontal-stretch: 1; } Mono { text: review.fee; } }
+            if review.id != "": VerticalLayout { spacing: 8px; for note in review.notes: Muted { text: note; wrap: word-wrap; } }
+        }
+    }
+}
+
+export component DeployPage inherits VerticalLayout {
+    in property <[string]> networks;
+    in property <string> file;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback choose();
+    callback submit(string, string, string, int);
+    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            ToolTabs { page: Page.deploy; go(page) => { root.go(page); } }
+            Paragraph { text: "Create a contract from its compiled code. You review the transaction before it is signed."; }
+            network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
+            Action { text: file == "" ? "Choose a compiled file" : file; enabled: !busy; clicked => { root.choose(); } }
+            if file == "": code := Field { label: "Or paste the creation code"; placeholder: "0x…"; mono: true; text <=> root.code; }
+            arguments := Field { label: "Constructor arguments, encoded"; placeholder: "0x…, empty if there are none"; mono: true; }
+            amount := Field { label: "Coins to send along"; placeholder: "0"; mono: true; }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: busy ? "Checking…" : "Review"; enabled: !busy && (file != "" || root.code != ""); clicked => { root.submit(root.code, arguments.text, amount.text, network.current-index); } }
+        }
+    }
+    property <string> code;
+}
+
+export component PublishPage inherits VerticalLayout {
+    in property <[string]> networks;
+    in property <string> file;
+    in property <[string]> contracts;
+    in-out property <string> compiler;
+    in property <bool> etherscan-key;
+    in property <[PublicationItem]> items;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback choose();
+    callback publish(int, string, string, string, string, bool);
+    property <string> contract;
+    property <bool> etherscan;
+    property <string> arguments;
+    property <bool> understood;
+    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            ToolTabs { page: Page.publish; go(page) => { root.go(page); } }
+            Paragraph { text: "Publish the source of a contract, so that everyone can check what it does. Use the build info of Foundry or Hardhat, or a standard JSON input."; }
+            network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
+            address := Field { label: "Contract address"; placeholder: "0x…"; mono: true; }
+            Action { text: file == "" ? "Choose the build file" : file; enabled: !busy; clicked => { root.choose(); } }
+            if contracts.length > 0: chosen := ComboBox { model: contracts; height: 42px; accessible-label: "Contract"; current-index: 0; init => { root.contract = contracts[0]; } selected(value) => { root.contract = value; } }
+            if file != "" && contracts.length == 0: Field { label: "Contract"; placeholder: "src/Token.sol:Token"; mono: true; text <=> root.contract; }
+            if file != "": Field { label: "Compiler version"; placeholder: "0.8.30+commit.73712a01"; mono: true; text <=> root.compiler; }
+            if etherscan-key: Check { text: "Also publish on Etherscan with your key"; checked <=> root.etherscan; }
+            if root.etherscan: Field { label: "Constructor arguments, encoded"; placeholder: "0x…, empty if there are none"; mono: true; text <=> root.arguments; }
+            if file != "": Check { text: "Everyone will see the source, forever"; checked <=> root.understood; }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: busy ? "Publishing…" : "Publish"; enabled: !busy && root.understood && file != "" && address.text != "" && root.contract != "" && root.compiler != ""; clicked => { root.publish(network.current-index, address.text, root.contract, root.compiler, root.arguments, root.etherscan); } }
+            if items.length > 0: Divider {}
+            if items.length > 0: Label { text: "Published before"; font-weight: 600; }
+            for item in items: VerticalLayout {
+                spacing: 4px;
+                Label { text: item.title; font-weight: 600; overflow: elide; }
+                Mono { text: item.detail; color: Theme.muted; font-size: 11px; overflow: elide; }
+                for place in item.places: HorizontalLayout {
+                    spacing: 10px;
+                    Muted { text: place.label; width: 90px; }
+                    Muted { text: place.value; horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}
+
 export component SettingsPage inherits VerticalLayout {
     in property <Settings> settings;
     in property <string> networks;
@@ -736,7 +858,7 @@ export component SettingsPage inherits VerticalLayout {
         VerticalLayout {
             padding: 20px; spacing: 18px; alignment: start;
             if message != "": Notice { text: message; ink: Theme.danger; }
-            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Tokens", page: Page.token }, { text: "Backup and restore", page: Page.backup }]: Action { text: link.text; clicked => { root.go(link.page); } }
+            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Tokens", page: Page.token }, { text: "Backup and restore", page: Page.backup }, { text: "Tools for developers", page: Page.inspect }]: Action { text: link.text; clicked => { root.go(link.page); } }
             Divider {}
             Label { text: "Lock accounts after"; font-weight: 600; }
             Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: settings.auto-lock; chosen(i) => { root.set-auto-lock(i); } }

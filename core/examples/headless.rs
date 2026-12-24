@@ -3,7 +3,8 @@
 
 use std::{io::BufRead, path::PathBuf};
 
-use saf0o_core::{Wallet, api::server, requests::Kind};
+use alloy_primitives::U256;
+use saf0o_core::{Wallet, api::server, publish, requests::Kind};
 use serde_json::json;
 
 #[tokio::main]
@@ -138,6 +139,35 @@ async fn main() -> std::io::Result<()> {
                     let coin = tokens.last() == Some(&"coin");
                     let tokens: Vec<_> = tokens.iter().filter_map(|token| token.parse().ok()).collect();
                     json!(runtime.block_on(wallet.sweep(1, to, &tokens, coin)).map_err(|error| error.message).err())
+                }
+                ["deploy", code, arguments] => {
+                    let deploy = wallet.deploy(1, code, arguments, U256::ZERO);
+                    json!(runtime.block_on(deploy).map_err(|error| error.message).err())
+                }
+                ["inspect", text, to] => match runtime.block_on(wallet.inspect(text, 1, to.parse().ok())) {
+                    Err(error) => json!({ "error": error.message }),
+                    Ok(()) => match wallet.inspected().expect("inspected").kind {
+                        Kind::Operation(operation) => json!({ "operation": operation }),
+                        Kind::TypedData(request) => json!({ "warnings": request.warnings }),
+                        _ => json!(null),
+                    },
+                },
+                ["publish", file, address, contract, etherscan] => {
+                    let source = publish::Source::read(&[std::fs::read(file).expect("file")]).expect("source");
+                    let form = publish::Form {
+                        chain: 1,
+                        address: address.parse().expect("address"),
+                        contract: contract.into(),
+                        compiler: source.compiler.clone().unwrap_or_default(),
+                        arguments: String::new(),
+                        etherscan: etherscan == "etherscan",
+                    };
+                    let publish = wallet.publish_source(&form, &source);
+                    json!(runtime.block_on(publish).map_err(|error| error.message).err())
+                }
+                ["publications"] => {
+                    runtime.block_on(wallet.refresh_publications());
+                    json!(wallet.publications())
                 }
                 ["look-up", id] => json!(runtime.block_on(wallet.look_up_network(id)).map_err(|error| error.message)),
                 ["create-network", form] => {

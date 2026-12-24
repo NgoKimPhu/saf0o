@@ -84,7 +84,9 @@ export const listenWeb = async () => {
     const url = new URL(incoming.url, 'http://x')
     web.asked.push({ place: url.pathname.slice(1), query: Object.fromEntries(url.searchParams), body })
     const reply = Object.entries(web.replies).find(([place]) => url.pathname.slice(1).startsWith(place))?.[1]
-    const value = typeof reply === 'function' ? reply(Object.fromEntries(url.searchParams), body && JSON.parse(body)) : reply
+    const read = () => (body.startsWith('{') ? JSON.parse(body) : body)
+    let value = typeof reply === 'function' ? reply(Object.fromEntries(url.searchParams), read()) : reply
+    if (value?.httpStatus) [response.statusCode, value] = [value.httpStatus, value.reply]
     if (value === undefined) response.statusCode = 404
     response.end(JSON.stringify(value ?? null))
   }).listen(0, '127.0.0.1')

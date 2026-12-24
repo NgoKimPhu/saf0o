@@ -127,7 +127,7 @@ pub struct Operation {
 
 /// Fields an app may set in a transaction.
 #[derive(Default)]
-struct Wishes {
+pub(crate) struct Wishes {
     gas_limit: Option<u64>,
     max_fee: Option<U256>,
     priority_fee: Option<U256>,
@@ -294,7 +294,7 @@ fn parse_call(tx: &Map<String, Value>) -> RpcResult<Call> {
 }
 
 /// Reads `eth_sendTransaction` parameters. `chain` is the chain the request is for.
-fn parse_transaction(value: Option<&Value>, chain: u64, account: Address) -> RpcResult<(Operation, Wishes)> {
+pub(crate) fn parse_transaction(value: Option<&Value>, chain: u64, account: Address) -> RpcResult<(Operation, Wishes)> {
     const FIELDS: [&str; 13] = [
         "nonce",
         "gasPrice",
@@ -635,7 +635,7 @@ impl Wallet {
     }
 
     /// Collects everything the review shows and the signature needs.
-    async fn prepare(&self, operation: &mut Operation, wishes: &Wishes) -> RpcResult<()> {
+    pub(crate) async fn prepare(&self, operation: &mut Operation, wishes: &Wishes) -> RpcResult<()> {
         let (chain, chains) = (operation.chain, &self.chains);
         if !chains.is_connected(chain) {
             return Err(internal(format!("Chain {} not connected", quantity(chain))));
@@ -811,6 +811,19 @@ impl Wallet {
             }
             if let Some(to) = call.to.filter(|to| !call.data.is_empty() && has_no_code(to)) {
                 warnings.push(format!("{} is not a contract, so the data has no effect", short(to)));
+            }
+        }
+        if operation.mode == Mode::Direct && operation.calls.iter().any(|call| call.to.is_none()) {
+            let params = json!([operation.sender, "pending"]);
+            let next = self.chains.quantity(operation.chain, "eth_getTransactionCount", params).await.ok();
+            let next = next.and_then(|nonce| u64::try_from(nonce).ok());
+            // The same choice as for the signature. An app's nonce is what it is.
+            let next = next.map(|next| next.max(self.next_local_nonce(operation.chain, operation.sender, next)));
+            if let Some(nonce) = operation.nonce.or(next) {
+                let address = operation.sender.create(nonce);
+                operation
+                    .notes
+                    .push(format!("The contract gets the address {address}, if you send nothing else first"));
             }
         }
         let receivers = recipients::receivers(operation);
