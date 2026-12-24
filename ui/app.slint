@@ -230,7 +230,14 @@ export component App inherits Window {
 }
 
 export component Tray inherits SystemTrayIcon {
-    icon: @image-url("../assets/icon.png");
+    // Windows scales a wrong-sized tray icon badly, so each display scale has its own file.
+    in property <int> icon-size: 48;
+    icon: icon-size <= 16 ? @image-url("../assets/tray/16.png")
+        : icon-size <= 20 ? @image-url("../assets/tray/20.png")
+        : icon-size <= 24 ? @image-url("../assets/tray/24.png")
+        : icon-size <= 32 ? @image-url("../assets/tray/32.png")
+        : icon-size <= 40 ? @image-url("../assets/tray/40.png")
+        : @image-url("../assets/tray/48.png");
     tooltip: "Saf0o native";
     callback toggle();
     callback quit();

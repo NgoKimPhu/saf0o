@@ -60,6 +60,18 @@ fn save_snapshot(app: &App, path: &str) {
     std::fs::write(path, out).expect("write snapshot");
 }
 
+/// Tray icon size in pixels at the primary display's scale, which is where the tray lives.
+// ponytail: read once at start; re-read on a DPI change if a stale size shows up.
+#[cfg(windows)]
+fn tray_icon_size() -> i32 {
+    #[link(name = "user32")]
+    unsafe extern "system" {
+        safe fn GetSystemMetrics(index: i32) -> i32;
+    }
+    const SM_CXSMICON: i32 = 49;
+    GetSystemMetrics(SM_CXSMICON)
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     let app = build()?;
     if env::var("SPIKE_PAGE").as_deref() == Ok("review") {
@@ -67,6 +79,8 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     let tray = Tray::new()?;
+    #[cfg(windows)]
+    tray.set_icon_size(tray_icon_size());
     let weak = app.as_weak();
     tray.on_toggle(move || {
         let window = weak.unwrap();
