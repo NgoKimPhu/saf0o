@@ -31,10 +31,13 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - Endpoints are retried from the first one after all of them failed.
 
 ## Not ported
-- Ledger and Trezor signing.
-- The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`).
+- Ledger and Trezor signing. Such accounts are imported but only watched.
+- The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`), dapp guardrails.
+- Contract verification, contract deployment from a file, the allowance overview, editing contacts (imported ones work in Send
+  and in reviews), ENS names, token import from Alchemy, chainlist lookup, dRPC simulation, the updater, start at login.
+- The outbound allowlist. The hosts are fixed in the code, but nothing stops a compromised crate.
 - Lattice and embedded dapp windows (owner's decision).
 
-## Outgoing requests
-Only the user's network endpoints, `coins.llama.fi` and `api.geckoterminal.com` (prices, `core/src/assets.rs`). The price
-services see token addresses, never the account.
+## Known limits
+- macOS: a normal window, no global shortcut, and keys are cleared within 5 s after waking up, not before the sleep.
+- Not yet tried by a person on Windows: panel position, shortcut, hiding on focus loss, tray menu, lock before sleep.

@@ -50,6 +50,7 @@ component Tabs inherits Rectangle {
 component AccountHeader inherits Pressable {
     in property <AccountItem> account;
     label: "Switch account. " + account.name;
+    enabled: account.id != "";
     height: 72px;
     background: self.hovered ? Theme.hover : transparent;
     border-width: self.focused ? 2px : 0; border-color: Theme.focus;
@@ -61,7 +62,7 @@ component AccountHeader inherits Pressable {
             Label { text: account.name; font-size: 16px; font-weight: 600; overflow: elide; accessible-role: none; }
             Mono { text: account.address; color: Theme.muted; font-size: 12px; accessible-role: none; }
         }
-        Muted { text: account.kind + "  ›"; accessible-role: none; }
+        if account.id != "": Muted { text: account.kind + "  ›"; accessible-role: none; }
     }
     Divider { y: parent.height - 1px; }
 }
@@ -80,7 +81,8 @@ export component HomePage inherits VerticalLayout {
     VerticalLayout {
         padding: 16px; spacing: 14px;
         Label { text: account.total; font-size: 32px; font-weight: 600; height: 40px; }
-        HorizontalLayout {
+        if account.id == "": Action { text: "Add an account"; primary: true; clicked => { root.go(Page.add); } }
+        if account.id != "": HorizontalLayout {
             spacing: 10px;
             Action { text: "Send"; primary: true; enabled: account.can-sign; horizontal-stretch: 1; clicked => { root.send(""); } }
             Action { text: "Copy address"; horizontal-stretch: 1; clicked => { root.copy(); } }
@@ -102,7 +104,7 @@ export component HomePage inherits VerticalLayout {
         }
     }
     Divider {}
-    if assets.length == 0: VerticalLayout { padding: 24px; Muted { text: "No assets on the enabled networks yet"; horizontal-alignment: center; } Rectangle {} }
+    if assets.length == 0: VerticalLayout { padding: 24px; Muted { text: account.id == "" ? "This wallet is empty" : "No assets on the enabled networks yet"; horizontal-alignment: center; } Rectangle {} }
     if assets.length > 0: ListView {
         vertical-stretch: 1;
         for asset in assets: Pressable {
