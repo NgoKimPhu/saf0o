@@ -29,7 +29,6 @@ use crate::{
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
-pub const TRANSPARENCY: [u8; 4] = [0, 30, 60, 100];
 /// Sorted by name, as `settings` compares them.
 pub const SHORTCUT_KEYS: [&[&str]; 5] =
     [&["Meta"], &["Alt", "Control"], &["Control", "Shift"], &["Alt", "Shift"], &["Alt", "Control", "Shift"]];
@@ -858,7 +857,7 @@ fn settings(main: &Main, shortcut: &Value) -> Settings {
         reveal: on("reveal", false),
         launch: on("launch", false),
         scale: SCALES.iter().position(|option| Some(*option) == scale).unwrap_or(0) as i32,
-        transparency: TRANSPARENCY.iter().rposition(|option| u64::from(*option) <= faded).unwrap_or(0) as i32,
+        transparency: faded.min(100) as i32,
         panel: PANEL,
         mac: cfg!(target_os = "macos"),
         menubar_gas: on("menubarGasPrice", false),

@@ -1,4 +1,4 @@
-import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
+import { ListView, ScrollView, ComboBox, Slider } from "std-widgets.slint";
 import { Panels, Glyph, Icon, IconButton, LinkRow, Heading, Backdrop, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
 export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device, control, balances }
@@ -276,7 +276,7 @@ export component HomePage inherits Rectangle {
             VerticalLayout {
                 padding: 8px; spacing: 12px; alignment: start;
                 Card {
-                    background: @linear-gradient(160deg, #0a0c12 0%, #0b2a23 60%, #0a0f14 100%);
+                    background: @linear-gradient(160deg, #0a0c1280 0%, #0b2f27c0 60%, #0a0f1480 100%);
                     VerticalLayout {
                         padding: 14px; spacing: 10px;
                         Heading { text: "PORTFOLIO BALANCE"; }
@@ -388,6 +388,7 @@ export component HomePage inherits Rectangle {
     }
     // The list of accounts, under the bar.
     if choosing: Backdrop {
+        solid: true;
         y: 64px; height: root.height - 64px; width: 100%;
         TouchArea {}
         VerticalLayout {
@@ -1208,8 +1209,16 @@ export component SettingsPage inherits VerticalLayout {
                     Toggle { text: "Start when the computer starts"; checked: settings.launch; toggled(on) => { root.set-flag("launch", on); } }
                     Muted { text: "Size"; }
                     Choice { options: ["100 %", "125 %", "150 %"]; current: settings.scale; chosen(i) => { root.set-scale(i); } }
-                    if settings.panel: Muted { text: "Transparency"; }
-                    if settings.panel: Choice { options: ["None", "Low", "Middle", "High"]; current: settings.transparency; chosen(i) => { root.set-transparency(i); } }
+                    if settings.panel: VerticalLayout {
+                        spacing: 6px;
+                        Muted { text: "Transparency  " + round(faded.value) + " %"; }
+                        faded := Slider {
+                            value: settings.transparency; accessible-label: "Transparency";
+                            // On macOS the whole window fades, and only when the slider is let go.
+                            changed(value) => { if (!settings.mac) { Theme.glass = value / 100; } }
+                            released(value) => { root.set-transparency(value); }
+                        }
+                    }
                     if settings.panel: Toggle { text: "Keyboard shortcut"; detail: "Shows or hides the wallet from any app"; checked: settings.shortcut; toggled(on) => { root.set-shortcut(on, settings.shortcut-keys, settings.shortcut-key); } }
                     if settings.panel && settings.shortcut: HorizontalLayout {
                         spacing: 8px;

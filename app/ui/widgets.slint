@@ -17,6 +17,8 @@ export global Theme {
     out property <color> success: #8fb687;
     out property <color> focus: #3fd1ad;
     out property <string> mono: "Saf0o Mono";
+    /// How much of what is behind the window shows through its background: 0 is nothing. Text and buttons stay solid.
+    in-out property <float> glass;
 }
 
 export component Label inherits Text {
@@ -71,7 +73,10 @@ export component Icon inherits Image {
 
 // The background of a panel: almost black, with a trace of green at the bottom.
 export component Backdrop inherits Rectangle {
-    background: @linear-gradient(200deg, #0c0f17 0%, #07080c 45%, #06120e 100%);
+    /// Over something that must not show through.
+    in property <bool> solid;
+    Rectangle { background: @linear-gradient(200deg, #0c0f17 0%, #07080c 45%, #06120e 100%); opacity: solid ? 1 : 1 - Theme.glass; }
+    @children
 }
 
 /// A heading inside a card.
@@ -272,7 +277,9 @@ export component Check inherits Pressable {
 }
 
 export component Card inherits Rectangle {
-    border-width: 1px; border-color: Theme.border; border-radius: 10px; background: #0b0d13;
+    /// For a card that covers other things.
+    in property <bool> solid;
+    border-width: 1px; border-color: Theme.border; border-radius: 10px; background: solid || Theme.glass == 0 ? #0b0d13 : #0a0c1261;
 }
 
 export component Choice inherits HorizontalLayout {

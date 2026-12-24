@@ -211,16 +211,8 @@ mod system {
         })
     }
 
-    /// Fades the whole window, text too, so the highest setting stays readable. The Electron app could fade only
-    /// the background.
-    pub fn set_transparency(percent: u8) {
-        let (window, alpha) = (own_window(), 255 - u32::from(percent.min(100)) * 80 / 100);
-        // SAFETY: a window of this thread, or none, which the calls refuse.
-        unsafe {
-            SetWindowLongPtrW(window, GWL_EXSTYLE, GetWindowLongPtrW(window, GWL_EXSTYLE) | WS_EX_LAYERED as isize);
-            SetLayeredWindowAttributes(window, 0, alpha as u8, LWA_ALPHA);
-        }
-    }
+    /// The background fades by itself, see `Theme.glass`.
+    pub fn set_transparency(_: u8) {}
 
     /// Shows only this part of the window, from the left, or all of it. The window keeps its size when a panel opens, because
     /// Windows shows a wrong picture for a moment while it resizes one.

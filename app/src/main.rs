@@ -273,7 +273,12 @@ impl Ui {
     fn place(&self, app: &App) {
         let setting = |name: &str| self.wallet.read(|main| main.rest.get(name).and_then(Value::as_f64));
         place(app, setting("interfaceScale").filter(|scale| view::SCALES.contains(scale)).unwrap_or(1.0) as f32);
-        platform::set_transparency(setting("windowTransparency").unwrap_or_default() as u8);
+        let faded = setting("windowTransparency").unwrap_or_default().clamp(0.0, 100.0);
+        if app.get_clear() {
+            app.global::<Theme>().set_glass(faded as f32 / 100.0);
+        } else {
+            platform::set_transparency(faded as u8);
+        }
     }
 
     /// Whether the stored shortcut works now. It does when it is turned off.
@@ -1069,8 +1074,8 @@ fn connect(app: &App, ui: &Ui) {
         ui.wallet.set_setting("interfaceScale", json!(view::SCALES[index.clamp(0, 2) as usize]));
         ui.place(&app);
     });
-    on!(on_set_transparency, |ui, app, index| {
-        ui.wallet.set_setting("windowTransparency", view::TRANSPARENCY[index.clamp(0, 3) as usize].into());
+    on!(on_set_transparency, |ui, app, percent| {
+        ui.wallet.set_setting("windowTransparency", percent.clamp(0, 100).into());
         ui.place(&app);
     });
     on!(on_set_shortcut, |ui, app, on, keys, key| {
@@ -1413,6 +1418,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App::new()?;
     let tray = Tray::new()?;
     app.set_panel(view::PANEL);
+    app.set_clear(cfg!(windows));
     app.set_version(slint::format!("Version {VERSION}"));
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
