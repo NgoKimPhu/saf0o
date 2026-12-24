@@ -12,7 +12,7 @@ tests, then tick the item.
 - [x] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
 - [ ] On Windows it starts and shows the panel, and nobody has used it yet. See "Known limits" in `NOTES.md`. Measured on
       2026-12-24 with `scripts/measure.ps1`, window open, one watched account: 8.7 MB private, 63 MB working set, 0 % CPU over
-      30 s (limits: 60 MB, 0.1 % of a core). Still to measure: the hidden state. macOS showed 0.3 % with the window open.
+      30 s (limits: 60 MB, 0.1 % of a core). Hidden (`-Hide`): 9.2 MB private, 65 MB working set, 0 % CPU. macOS showed 0.3 % with the window open.
 
 ## 1. Daily use
 - [x] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)

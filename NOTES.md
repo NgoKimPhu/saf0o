@@ -38,5 +38,5 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 See `PORTING.md`: the ordered checklist.
 
 ## Known limits
-- macOS: a normal window, no global shortcut, and keys are cleared within 5 s after waking up, not before the sleep.
+- macOS: panel, global shortcut, lock before the sleep and menu-bar gas price are only type-checked on Linux. Nobody ran them on a Mac.
 - Not yet tried by a person on Windows: panel position, shortcut, hiding on focus loss, tray menu, lock before sleep.
