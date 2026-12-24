@@ -29,6 +29,11 @@ async fn main() -> std::io::Result<()> {
                     known.iter().for_each(|fingerprint| wallet.revoke_companion(fingerprint));
                     json!(known.len())
                 }
+                ["revoke-local-apps"] => {
+                    let known: Vec<_> = wallet.read(|main| main.native_peer_credentials.keys().cloned().collect());
+                    known.iter().for_each(|fingerprint| wallet.revoke_native(fingerprint));
+                    json!(known.len())
+                }
                 ["account", address] => {
                     let account =
                         json!({ "id": address, "address": address, "lastSignerType": "ring", "active": false });

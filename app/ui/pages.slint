@@ -619,7 +619,7 @@ export component AppsPage inherits VerticalLayout {
             }
             Action { text: "Token approvals of this account"; clicked => { root.go(Page.approvals); } }
             Divider {}
-            Label { text: "Browsers"; font-weight: 600; }
+            Label { text: "Browsers and local apps"; font-weight: 600; }
             if companions.length == 0: Paragraph { text: "Install the Saf0o Companion extension in your browser. It asks to pair here."; }
             for companion in companions: HorizontalLayout {
                 spacing: 12px; height: 40px;

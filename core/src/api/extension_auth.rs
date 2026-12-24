@@ -2,7 +2,6 @@
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use sha2::{Digest, Sha256};
 
 use super::{
     pairing::{Candidate, Credential},
@@ -130,6 +129,7 @@ fn parse(text: &str, step: &str) -> Result<Value, AuthError> {
 pub struct Challenge {
     transcript: Transcript,
     candidate: Candidate,
+    credential: Credential,
     pub message: Value,
 }
 
@@ -172,27 +172,21 @@ impl Challenge {
             now + CHALLENGE_TTL_MS,
         );
         let unavailable = || AuthError::new("invalid-state", "Desktop authentication identity is unavailable");
-        let bytes = transcript.bytes().ok_or_else(unavailable)?;
         let signature = identity.sign(&transcript).ok_or_else(unavailable)?;
-        let digest = Sha256::digest(&bytes);
-        let code = u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000;
+        let code = transcript.code().ok_or_else(unavailable)?;
 
         let mut message = envelope(&transcript, "challenge", signature);
         message["desktop"]["publicKey"] = json!(identity.public_key);
         Ok(Self {
             transcript,
             message,
-            candidate: Candidate {
-                credential: Credential {
-                    protocol_version: VERSION,
-                    installation_id: client.installation_id,
-                    public_keys: client.public_keys,
-                    fingerprint: client.fingerprint,
-                    paired_at: now,
-                },
-                code: format!("{code:06}"),
-                browser: extension.browser,
-                extension_id: extension.id.clone(),
+            candidate: Candidate { installation_id: client.installation_id.clone(), code, name: extension.browser },
+            credential: Credential {
+                protocol_version: VERSION,
+                installation_id: client.installation_id,
+                public_keys: client.public_keys,
+                fingerprint: client.fingerprint,
+                paired_at: now,
             },
         })
     }
@@ -212,12 +206,12 @@ impl Challenge {
         if now >= self.transcript.expires_at {
             return Err(AuthError::new("expired", "Companion authentication challenge expired"));
         }
-        let credential = self.candidate.credential.clone();
+        let credential = self.credential;
         let response = self.transcript.with_role(MessageRole::ClientResponse);
         if !response.verify(credential.public_keys.role_key(role), &answer.signature, now) {
             return Err(AuthError::new("invalid-proof", "Companion authentication proof is invalid"));
         }
-        if !wallet.authorize_companion(self.candidate, role == ChannelRole::Control).await {
+        if !wallet.authorize_companion(self.candidate, &credential, role == ChannelRole::Control).await {
             return Err(AuthError::new("denied", "Saf0o Companion pairing was denied"));
         }
         let acknowledgement = self.transcript.with_role(MessageRole::DesktopAck);

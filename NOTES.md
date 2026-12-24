@@ -29,7 +29,7 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 ## Differences from the Electron app, on purpose
 - A transaction is written to disk before it is sent. If that fails, nothing is sent.
 - Malformed quantities, odd-length data and typed data with out-of-range values are refused, not repaired.
-- A socket without a companion identity or a real web origin is refused in the HTTP upgrade (401), not after the first message.
+- A socket without a companion identity, a local program's key or a real web origin is refused in the HTTP upgrade (401), not after the first message.
 - Endpoints are retried from the first one after all of them failed.
 
 ## Not ported

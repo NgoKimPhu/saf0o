@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     activity::{Cursor, Seen},
-    api::{pairing::Credential, peer_auth::DesktopIdentity},
+    api::{native_auth::NativeCredential, pairing::Credential, peer_auth::DesktopIdentity},
     assets::Holding,
     history::Record,
     now_ms,
@@ -121,6 +121,8 @@ pub struct Main {
     pub origins: BTreeMap<String, Origin>,
     #[serde(default)]
     pub extension_credentials: BTreeMap<String, Credential>,
+    #[serde(default)]
+    pub native_peer_credentials: BTreeMap<String, NativeCredential>,
     pub desktop_auth_identity: DesktopIdentity,
     #[serde(default)]
     pub permissions: BTreeMap<String, BTreeMap<String, Permission>>,

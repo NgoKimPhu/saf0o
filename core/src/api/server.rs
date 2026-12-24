@@ -1,5 +1,5 @@
-//! The local WebSocket API on 127.0.0.1. Only authenticated companions, and pages whose browser-set Origin
-//! header is a real web origin, get past the first message.
+//! The local API on 127.0.0.1: WebSocket here, plain HTTP in `http.rs`. Only paired companions, paired local
+//! programs, and pages whose browser-set Origin header is a real web origin, get past the first message.
 
 use std::{
     collections::HashMap,
@@ -13,7 +13,9 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use futures_util::{FutureExt, SinkExt, StreamExt, stream::FuturesUnordered};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     net::{TcpListener, TcpStream},
@@ -32,6 +34,8 @@ use tokio_tungstenite::{
 
 use super::{
     extension_auth::{AuthError, Challenge, Extension},
+    http::{self, Http},
+    native_auth,
     peer_auth::ChannelRole,
 };
 use crate::{
@@ -44,7 +48,7 @@ use crate::{
 };
 
 pub const PORT: u16 = 1248;
-const MAX_CLIENTS: usize = 64;
+const MAX_CLIENTS: usize = 128;
 const MAX_SUBSCRIPTIONS: usize = 256;
 const HELLO_TIMEOUT: Duration = Duration::from_secs(5);
 const PROOF_TIMEOUT: Duration = Duration::from_secs(60);
@@ -52,7 +56,7 @@ const CONSENT_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 /// A client that does not read its messages for this long is disconnected.
 const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 
-struct RateLimit {
+pub struct RateLimit {
     max: u32,
     window: Duration,
     count: u32,
@@ -60,11 +64,11 @@ struct RateLimit {
 }
 
 impl RateLimit {
-    fn new(max: u32, window: Duration) -> Self {
+    pub fn new(max: u32, window: Duration) -> Self {
         Self { max, window, count: 0, started: Instant::now() }
     }
 
-    fn allow(&mut self) -> bool {
+    pub fn allow(&mut self) -> bool {
         if self.started.elapsed() >= self.window {
             (self.started, self.count) = (Instant::now(), 0);
         }
@@ -74,9 +78,29 @@ impl RateLimit {
 }
 
 /// How a client introduced itself in the HTTP upgrade.
-enum Peer {
+pub enum Peer {
     Extension(Extension),
+    Native,
     Web(String),
+}
+
+impl Peer {
+    /// Who asks, when the connection itself says so.
+    pub fn origin(&self, fingerprint: &str) -> (String, Invoker) {
+        match self {
+            Self::Extension(_) => (origin::EXTENSION.to_owned(), Invoker::Internal),
+            Self::Native => (native_auth::NAME.to_owned(), native_auth::invoker(fingerprint)),
+            Self::Web(origin) => (origin.clone(), Invoker::Direct),
+        }
+    }
+}
+
+/// A page on a rebound DNS name reaches this port with its own Host header.
+pub fn is_local_host(host: &str, port: u16) -> bool {
+    let host = host.to_ascii_lowercase();
+    ["127.0.0.1", "localhost", "[::1]"]
+        .iter()
+        .any(|name| host == *name || host.strip_prefix(name).is_some_and(|rest| rest == format!(":{port}")))
 }
 
 /// Decides whether an upgrade request may become a socket.
@@ -88,18 +112,17 @@ fn admit(upgrade: &Upgrade, port: u16) -> Result<Peer, &'static str> {
             _ => None,
         }
     };
-    // A page on a rebound DNS name reaches this port with its own Host header.
-    let host = header("host").ok_or("host")?.to_ascii_lowercase();
-    let known = ["127.0.0.1", "localhost", "[::1]"]
-        .iter()
-        .any(|name| host == *name || host.strip_prefix(name).is_some_and(|rest| rest == format!(":{port}")));
-    if !known {
+    if !header("host").is_some_and(|host| is_local_host(host, port)) {
         return Err("host");
     }
     if upgrade.uri().path() != "/" {
         return Err("path");
     }
     let origin = header("origin").unwrap_or_default();
+    if upgrade.uri().query() == Some("identity=saf0o-native&role=rpc&version=3") {
+        // Browsers always name the page. A program that is not one has no reason to.
+        return if upgrade.headers().contains_key("origin") { Err("origin") } else { Ok(Peer::Native) };
+    }
     match upgrade.uri().query().unwrap_or_default() {
         "identity=frame-extension&role=control" => Extension::parse(origin, ChannelRole::Control),
         "identity=frame-extension&role=page" => Extension::parse(origin, ChannelRole::Page),
@@ -117,6 +140,7 @@ pub async fn listen(wallet: Arc<Wallet>, port: u16) -> io::Result<(SocketAddr, i
     let serve = async move {
         let clients = Arc::new(AtomicUsize::new(0));
         let challenges = Arc::new(Mutex::new(RateLimit::new(128, Duration::from_secs(60))));
+        let http = Arc::new(Http::new(wallet.clone(), address.port()));
         loop {
             let stream = match listener.accept().await {
                 Ok((stream, _)) => stream,
@@ -126,16 +150,40 @@ pub async fn listen(wallet: Arc<Wallet>, port: u16) -> io::Result<(SocketAddr, i
                     continue;
                 }
             };
-            let (wallet, clients, challenges) = (wallet.clone(), clients.clone(), challenges.clone());
+            let (wallet, clients, challenges, http) =
+                (wallet.clone(), clients.clone(), challenges.clone(), http.clone());
             tokio::spawn(async move {
                 if clients.fetch_add(1, Ordering::AcqRel) < MAX_CLIENTS {
-                    connection(wallet, stream, address.port(), &challenges).await;
+                    match is_upgrade(&stream).await {
+                        Some(true) => connection(wallet, stream, address.port(), &challenges).await,
+                        Some(false) => http.connection(stream).await,
+                        None => {}
+                    }
                 }
                 clients.fetch_sub(1, Ordering::AcqRel);
             });
         }
     };
     Ok((address, serve))
+}
+
+/// Looks at the request without taking it from the stream. `None` when no request arrives.
+async fn is_upgrade(stream: &TcpStream) -> Option<bool> {
+    let mut head = vec![0; http::MAX_HEAD];
+    let whole = async {
+        loop {
+            let size = stream.peek(&mut head).await.ok().filter(|size| *size > 0)?;
+            let text = head[..size].to_ascii_lowercase();
+            let end = text.windows(4).position(|end| end == b"\r\n\r\n");
+            if end.is_some() || size == head.len() {
+                let text = String::from_utf8_lossy(&text[..end.unwrap_or(size)]).into_owned();
+                return Some(text.lines().any(|line| line.replace(' ', "") == "upgrade:websocket"));
+            }
+            // The rest of the head is still on its way, and `peek` returns at once until then.
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    timeout(HELLO_TIMEOUT, whole).await.ok()?
 }
 
 type Socket = WebSocketStream<TcpStream>;
@@ -238,6 +286,60 @@ async fn authenticate(
     }
 }
 
+/// The same for a local program. Returns its session and fingerprint.
+async fn authenticate_native(wallet: &Wallet, socket: &mut Socket) -> Result<(String, String), Close> {
+    let refused = |reason| Close(1008, reason);
+    let message = |text: String, step: &str| {
+        let mut value: Value = serde_json::from_str(&text).ok()?;
+        let fields = value.as_object_mut()?;
+        let ours = fields.remove("type")? == "saf0o-native-auth" && fields["version"] == 3 && fields["step"] == step;
+        ours.then_some(value)
+    };
+    let send_step = |mut answer: Value| {
+        answer["type"] = json!("saf0o-native-auth");
+        answer["version"] = json!(3);
+        answer
+    };
+    let hello =
+        timeout(HELLO_TIMEOUT, receive(socket)).await.map_err(|_| refused("Native authentication timed out"))??;
+    let mut hello = message(hello, "hello").ok_or(refused("Invalid native authentication message"))?;
+    hello.as_object_mut().into_iter().for_each(|fields| fields.retain(|key, _| key != "version" && key != "step"));
+    let challenge =
+        native_auth::Challenge::issue(wallet, hello).ok_or(refused("Native authentication challenge rejected"))?;
+    send(socket, &send_step(challenge.message.clone())).await?;
+    let answer = timeout(PROOF_TIMEOUT, receive(socket))
+        .await
+        .map_err(|_| refused("Native authentication proof timed out"))??;
+    let answer = message(answer, "prove").ok_or(refused("Invalid native authentication message"))?;
+    let done = tokio::select! {
+        result = timeout(CONSENT_TIMEOUT, challenge.finish(wallet, answer)) => result.ok().flatten(),
+        early = receive(socket) => {
+            early?;
+            return Err(refused("Native authentication already in progress"));
+        }
+    }
+    .ok_or(refused("Native authentication failed"))?;
+    send(socket, &send_step(done.message)).await?;
+    Ok((done.session, done.fingerprint))
+}
+
+/// Takes the request out of its signed envelope.
+fn open_envelope(wallet: &Wallet, session: &str, text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct Envelope {
+        r#type: String,
+        version: u64,
+        proof: Value,
+        payload_base64: String,
+    }
+    let envelope: Envelope = serde_json::from_str(text).ok()?;
+    let body = URL_SAFE_NO_PAD.decode(envelope.payload_base64).ok()?;
+    let (signed, _) = wallet.check_native_request(envelope.proof, "/native/v3/ws", &body)?;
+    (envelope.r#type == "saf0o-native-rpc" && envelope.version == 3 && signed == session)
+        .then(|| String::from_utf8(body).ok())?
+}
+
 async fn refuse(socket: &mut Socket, error: AuthError) -> Close {
     match send(socket, &error.to_json()).await {
         Ok(()) => Close(1008, error.code),
@@ -273,7 +375,7 @@ enum Source {
     Node { chain: u64, id: String },
 }
 
-struct Subscription {
+pub struct Subscription {
     origin_id: String,
     /// The chain named when subscribing. Unsubscribing must name the same one.
     chain: u64,
@@ -281,17 +383,26 @@ struct Subscription {
 }
 
 /// Outcome of one request: what to send, and a subscription to register first.
-struct Outcome {
+pub struct Outcome {
     id: Value,
     result: RpcResult,
-    subscribed: Option<Subscription>,
+    pub subscribed: Option<Subscription>,
 }
 
-struct Session<'a> {
-    wallet: &'a Arc<Wallet>,
+/// What one client may do and what it subscribed to.
+pub struct Session {
+    wallet: Arc<Wallet>,
     peer: Peer,
-    fingerprint: String,
-    subscriptions: HashMap<String, Subscription>,
+    pub fingerprint: String,
+    pub subscriptions: HashMap<String, Subscription>,
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        for (_, subscription) in self.subscriptions.drain() {
+            unsubscribe_node(&self.wallet, subscription);
+        }
+    }
 }
 
 enum Never {}
@@ -304,17 +415,28 @@ async fn serve(
 ) -> Result<Never, Close> {
     // Subscribed before the handshake ends, so a revocation in between is not missed.
     let mut events = wallet.events();
+    let mut signed = String::new();
     let fingerprint = match &peer {
         Peer::Extension(extension) => authenticate(wallet, socket, extension, challenges).await?,
+        Peer::Native => {
+            let fingerprint;
+            (signed, fingerprint) = authenticate_native(wallet, socket).await?;
+            fingerprint
+        }
         Peer::Web(_) => String::new(),
     };
-    let mut session = Session { wallet, peer, fingerprint, subscriptions: HashMap::new() };
+    let native = matches!(peer, Peer::Native);
+    let expiry = tokio::time::sleep(native_auth::SESSION_TTL);
+    tokio::pin!(expiry);
+    let mut session = Session::new(wallet.clone(), peer, fingerprint);
     let mut limit = RateLimit::new(300, Duration::from_secs(10));
     // Dropping this set when the client leaves cancels its open requests.
     let mut running: FuturesUnordered<Running> = FuturesUnordered::new();
 
-    let result = loop {
+    // Dropping the session on return ends its node subscriptions.
+    Err(loop {
         tokio::select! {
+            () = &mut expiry, if native => break Close(1008, "Native authentication session expired"),
             text = receive(socket) => {
                 let text = match text {
                     Ok(text) => text,
@@ -323,7 +445,15 @@ async fn serve(
                 if !limit.allow() {
                     break Close(1013, "Request rate limit exceeded");
                 }
-                let reply = match session.accept(&text) {
+                let text = if native {
+                    match open_envelope(wallet, &signed, &text) {
+                        Some(text) => text,
+                        None => break Close(1008, "Invalid signed native request"),
+                    }
+                } else {
+                    text
+                };
+                let reply = match session.accept_text(&text) {
                     // Run up to the first wait right away, so quick requests are answered in order.
                     Ok(mut future) => match (&mut future).now_or_never() {
                         Some(outcome) => session.complete(outcome),
@@ -352,8 +482,9 @@ async fn serve(
                     Err(broadcast::error::RecvError::Closed) => break GONE,
                 };
                 match &event {
-                    Event::CompanionRevoked(revoked) if *revoked == session.fingerprint => {
-                        break Close(1008, "Extension credential revoked");
+                    Event::PeerRevoked(revoked) if *revoked == session.fingerprint => {
+                        let reason = if native { "Native credential revoked" } else { "Extension credential revoked" };
+                        break Close(1008, reason);
                     }
                     _ => {}
                 }
@@ -369,26 +500,29 @@ async fn serve(
                 }
             }
         }
-    };
-    for (_, subscription) in session.subscriptions.drain() {
-        unsubscribe_node(wallet, subscription);
-    }
-    Err(result)
+    })
 }
 
-fn unsubscribe_node(wallet: &Arc<Wallet>, subscription: Subscription) {
+pub fn unsubscribe_node(wallet: &Arc<Wallet>, subscription: Subscription) {
     if let Source::Node { chain, id } = subscription.source {
         let wallet = wallet.clone();
         tokio::spawn(async move { wallet.chains.request(chain, "eth_unsubscribe", json!([id])).await });
     }
 }
 
-type Running = Pin<Box<dyn Future<Output = Outcome> + Send>>;
+pub type Running = Pin<Box<dyn Future<Output = Outcome> + Send>>;
 
-impl Session<'_> {
+impl Session {
+    pub fn new(wallet: Arc<Wallet>, peer: Peer, fingerprint: String) -> Self {
+        Self { wallet, peer, fingerprint, subscriptions: HashMap::new() }
+    }
+
     /// Checks one message and starts it. `Err(Some)` is an immediate answer, `Err(None)` needs none.
-    fn accept(&mut self, text: &str) -> Result<Running, Option<Value>> {
-        let mut request = Request::parse(text).map_err(|(id, error)| Some(response(&id, Err(error))))?;
+    fn accept_text(&mut self, text: &str) -> Result<Running, Option<Value>> {
+        self.accept(Request::parse(text).map_err(|(id, error)| Some(response(&id, Err(error))))?)
+    }
+
+    pub fn accept(&mut self, mut request: Request) -> Result<Running, Option<Value>> {
         let id = request.id.clone();
         let reply = |result: RpcResult| Some(response(&id, result));
         let invalid = |message: &str| reply(Err(RpcError::new(-32600, message)));
@@ -396,8 +530,11 @@ impl Session<'_> {
         let page = request.extra.remove("__frameOrigin");
         let probe = request.extra.remove("__extensionConnecting");
         let (name, invoker, control) = match (&self.peer, page) {
-            (Peer::Web(origin), None) if probe.is_none() => (origin.clone(), Invoker::Direct, false),
-            (Peer::Web(_), _) => return Err(invalid("Extension metadata is not allowed")),
+            (Peer::Web(_) | Peer::Native, None) if probe.is_none() => {
+                let (name, invoker) = self.peer.origin(&self.fingerprint);
+                (name, invoker, false)
+            }
+            (Peer::Web(_) | Peer::Native, _) => return Err(invalid("Extension metadata is not allowed")),
             (Peer::Extension(extension), page) => match (extension.role, page) {
                 (ChannelRole::Control, None) => (origin::EXTENSION.to_owned(), Invoker::Internal, true),
                 (ChannelRole::Control, Some(_)) => {
@@ -409,7 +546,7 @@ impl Session<'_> {
                 (ChannelRole::Page, Some(Value::String(page))) if origin::is_page_origin(&page) => {
                     (page, Invoker::Companion { source_id: self.fingerprint.clone() }, false)
                 }
-                (ChannelRole::Page, Some(_)) => return Err(invalid("Invalid companion page origin")),
+                (ChannelRole::Page | ChannelRole::Rpc, _) => return Err(invalid("Invalid companion page origin")),
             },
         };
         let probe = match probe {
@@ -448,7 +585,7 @@ impl Session<'_> {
                 });
                 let found = owned.is_some();
                 if let Some(subscription) = owned {
-                    unsubscribe_node(self.wallet, subscription);
+                    unsubscribe_node(&self.wallet, subscription);
                 }
                 Err(reply(Ok(json!(found))))
             }
@@ -487,11 +624,11 @@ impl Session<'_> {
         }
     }
 
-    fn complete(&mut self, outcome: Outcome) -> Value {
+    pub fn complete(&mut self, outcome: Outcome) -> Value {
         let Outcome { id, result, subscribed } = outcome;
         let Some(subscription) = subscribed else { return response(&id, result) };
         if self.subscriptions.len() >= MAX_SUBSCRIPTIONS {
-            unsubscribe_node(self.wallet, subscription);
+            unsubscribe_node(&self.wallet, subscription);
             return response(&id, Err(RpcError::new(-32005, "Subscription client limit exceeded")));
         }
         let key = crate::hex(&random::<16>());
@@ -500,8 +637,8 @@ impl Session<'_> {
     }
 
     /// What an event means for this client. Permissions are checked now, not when it subscribed.
-    fn messages(&self, event: &Event) -> Vec<Value> {
-        let wallet = self.wallet;
+    pub fn messages(&self, event: &Event) -> Vec<Value> {
+        let wallet = &self.wallet;
         let mut messages = Vec::new();
         for (key, subscription) in &self.subscriptions {
             let origin = &subscription.origin_id;

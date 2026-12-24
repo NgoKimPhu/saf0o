@@ -916,9 +916,12 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     }
     app.set_apps(model(apps(&main, &selected)));
     app.set_companions(model(
-        main.extension_credentials
-            .keys()
-            .map(|id| Companion { id: id.into(), name: id.get(..23).unwrap_or(id).into() }),
+        (main.extension_credentials.keys().map(|id| (id, "Browser")))
+            .chain(main.native_peer_credentials.keys().map(|id| (id, "Local app")))
+            .map(|(id, kind)| Companion {
+                id: id.into(),
+                name: format!("{kind} {}", id.get(..12).unwrap_or(id)).into(),
+            }),
     ));
 
     let mut chains: Vec<_> = main.networks.ethereum.values().collect();
@@ -975,7 +978,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         ..settings(&main, &shortcut)
     });
     let candidate = wallet.pairing_candidate();
-    app.set_pairing_browser(candidate.as_ref().map(|candidate| candidate.browser).unwrap_or_default().into());
+    app.set_pairing_name(candidate.as_ref().map(|candidate| candidate.name).unwrap_or_default().into());
     app.set_pairing_code(candidate.map(|candidate| candidate.code).unwrap_or_default().into());
     app.window().request_redraw();
 }

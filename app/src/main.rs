@@ -769,7 +769,14 @@ fn connect(app: &App, ui: &Ui) {
         let account = main.current_account().unwrap_or_default();
         main.blocked_apps.get_mut(&account).map(|apps| apps.remove(id.as_str()))
     }));
-    on!(on_unpair, |ui, app, id| ui.wallet.revoke_companion(&id));
+    on!(on_unpair, |ui, app, id| {
+        // Fingerprints are hashes of keys, so an id belongs to one of the two lists.
+        if ui.wallet.read(|main| main.extension_credentials.contains_key(id.as_str())) {
+            ui.wallet.revoke_companion(&id);
+        } else {
+            ui.wallet.revoke_native(&id);
+        }
+    });
     on!(on_pair, |ui, app, accept| {
         ui.wallet.answer_pairing(&app.get_pairing_code(), accept);
     });

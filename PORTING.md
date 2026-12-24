@@ -60,8 +60,8 @@ tests, then tick the item.
 - [ ] Deploy a contract (`main/deployment`, `app/dash/Deployment`)
 - [ ] Contract verification (`main/contractVerification`, `app/dash/ContractVerification`)
 - [ ] Transaction and calldata inspector (`main/inspector`, `app/dash/Inspector`)
-- [ ] Command palette (`app/dash/Command`)
-- [ ] Local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`, `nativePairing.ts`)
+- [x] Command palette (`app/dash/Command`): it is only the title bar of the old control window. Each page here has its own
+- [x] Local HTTP API and paired native clients: `core/src/api/http.rs`, `native_auth.rs`
 
 ## 6. App shell
 - [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.

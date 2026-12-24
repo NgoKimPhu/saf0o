@@ -11,6 +11,7 @@ alloy-rlp = { version = "0.3", default-features = false }
 aes = "0.9"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+httparse = "1"
 log = "0.4"
 p256 = { version = "0.14", features = ["ecdsa"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }

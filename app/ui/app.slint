@@ -46,7 +46,7 @@ export component App inherits Window {
     in property <string> version;
     in property <Settings> settings;
     in property <string> pairing-code;
-    in property <string> pairing-browser;
+    in property <string> pairing-name;
     in-out property <string> asset;
     in property <AssetItem> chosen;
     in-out property <string> amount;
@@ -266,8 +266,8 @@ export component App inherits Window {
                 width: parent.width - 48px; height: content.preferred-height;
                 content := VerticalLayout {
                     padding: 22px; spacing: 14px;
-                    Label { text: "Pair with " + pairing-browser + "?"; font-size: 18px; font-weight: 600; }
-                    Paragraph { text: "Allow it only if you started this and the browser shows the same code."; }
+                    Label { text: "Pair with " + pairing-name + "?"; font-size: 18px; font-weight: 600; }
+                    Paragraph { text: "Allow it only if you started this and the other side shows the same code."; }
                     Mono { text: pairing-code; font-size: 24px; horizontal-alignment: center; }
                     HorizontalLayout {
                         spacing: 10px;

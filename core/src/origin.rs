@@ -15,6 +15,7 @@ const MAX_LENGTH: usize = 2048;
 pub enum Invoker {
     Direct,
     Companion { source_id: String },
+    Native { source_id: String },
     Internal,
     Managed,
 }
@@ -24,6 +25,7 @@ impl Invoker {
         match self {
             Self::Direct => "direct",
             Self::Companion { .. } => "companion",
+            Self::Native { .. } => "native",
             Self::Internal => "internal",
             Self::Managed => "managed",
         }
@@ -32,7 +34,7 @@ impl Invoker {
     pub fn origin_id(&self, origin: &str) -> String {
         let source = match self {
             Self::Internal | Self::Managed => return Uuid::new_v5(&Uuid::NAMESPACE_DNS, origin.as_bytes()).to_string(),
-            Self::Companion { source_id } => source_id,
+            Self::Companion { source_id } | Self::Native { source_id } => source_id,
             Self::Direct => "",
         };
         let name = format!("{}\0{source}\0{origin}", self.provenance());

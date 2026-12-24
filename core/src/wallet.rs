@@ -17,7 +17,7 @@ use tokio::sync::broadcast;
 
 use crate::{
     activity::Seen,
-    api::pairing::Pairing,
+    api::{native_auth::NativeAuth, pairing::Pairing},
     chains::Chains,
     insight::Insights,
     now_ms,
@@ -46,7 +46,7 @@ pub enum Event {
         chain: u64,
     },
     Chains,
-    CompanionRevoked(String),
+    PeerRevoked(String),
     /// A subscription message from a chain's node.
     Node {
         chain: u64,
@@ -77,6 +77,7 @@ pub struct Wallet {
     dirty: AtomicBool,
     pub(crate) saving: Mutex<()>,
     pub(crate) pairing: Pairing,
+    pub(crate) native: NativeAuth,
     pub requests: Arc<Queue>,
     pub chains: Chains,
     pub signers: Signers,
@@ -111,6 +112,7 @@ impl Wallet {
             dirty: AtomicBool::new(fresh),
             saving: Mutex::default(),
             pairing: Pairing::default(),
+            native: NativeAuth::default(),
             requests: Arc::default(),
             chains: Chains::default(),
             signers: Signers::open(directory)?,
@@ -232,7 +234,7 @@ impl Wallet {
                 name: name.into(),
                 provenance: invoker.provenance().into(),
                 source_id: match invoker {
-                    Invoker::Companion { source_id } => Some(source_id.clone()),
+                    Invoker::Companion { source_id } | Invoker::Native { source_id } => Some(source_id.clone()),
                     _ => None,
                 },
                 session_only: name.starts_with("Unknown"),

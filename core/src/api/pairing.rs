@@ -32,13 +32,12 @@ impl Credential {
     }
 }
 
-/// Shown in the pairing dialog. The user compares the code with the one in the browser.
+/// Shown in the pairing dialog. The user compares the code with the one the other side shows.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Candidate {
-    pub credential: Credential,
+    pub installation_id: String,
     pub code: String,
-    pub browser: &'static str,
-    pub extension_id: String,
+    pub name: &'static str,
 }
 
 struct Active {
@@ -62,19 +61,24 @@ impl Wallet {
     }
 
     /// Whether this companion may finish authentication. Dropping the future withdraws the question.
-    pub(super) async fn authorize_companion(&self, candidate: Candidate, may_pair: bool) -> bool {
-        let credential = &candidate.credential;
+    pub(super) async fn authorize_companion(
+        &self,
+        candidate: Candidate,
+        credential: &Credential,
+        may_pair: bool,
+    ) -> bool {
         let known = self.read(|main| {
             main.extension_credentials.get(&credential.fingerprint).is_some_and(|stored| stored.same_keys(credential))
         });
-        if known || !may_pair {
-            return known;
-        }
+        known || may_pair && self.ask_pairing(candidate).await
+    }
 
+    /// Asks the user about someone new. Dropping the future withdraws the question.
+    pub(super) async fn ask_pairing(&self, candidate: Candidate) -> bool {
         let (answer, mut receiver) = {
             let mut state = self.pairing.0.lock().unwrap();
             // One question at a time, and a rejected install stays rejected until the wallet restarts.
-            if state.active.is_some() || state.rejected.contains(&credential.installation_id) {
+            if state.active.is_some() || state.rejected.contains(&candidate.installation_id) {
                 return false;
             }
             let (sender, receiver) = watch::channel(None);
@@ -92,7 +96,7 @@ impl Wallet {
         let mut state = self.pairing.0.lock().unwrap();
         let Some(active) = state.active.take_if(|active| active.candidate.code == code) else { return false };
         if !approved {
-            state.rejected.insert(active.candidate.credential.installation_id);
+            state.rejected.insert(active.candidate.installation_id);
         }
         active.answer.send_replace(Some(approved));
         true
@@ -131,16 +135,23 @@ impl Wallet {
                 })
                 .map(|(id, _)| id.clone())
                 .collect();
+            origins
+        });
+        self.revoke_origins(fingerprint, &origins);
+    }
+
+    /// Ends the connections of a peer and takes the permissions of its apps.
+    pub(super) fn revoke_origins(&self, fingerprint: &str, origins: &HashSet<String>) {
+        self.update(|main| {
             for granted in main.permissions.values_mut() {
                 granted.retain(|origin, _| !origins.contains(origin));
             }
-            origins
         });
-        self.emit(Event::CompanionRevoked(fingerprint.into()));
+        self.emit(Event::PeerRevoked(fingerprint.into()));
         self.requests.reject_unapproved(&crate::rpc::RpcError::new(4100, "Origin access was revoked"), |request| {
             origins.contains(&request.origin_id)
         });
-        self.emit(Event::Accounts(Some(origins)));
+        self.emit(Event::Accounts(Some(origins.clone())));
     }
 }
 

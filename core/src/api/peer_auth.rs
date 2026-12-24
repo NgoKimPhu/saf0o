@@ -12,7 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::random;
 
 pub const VERSION: u64 = 3;
-const PROTOCOL: &str = "saf0o-companion-auth";
+pub const PROTOCOL: &str = "saf0o-companion-auth";
 const DOMAIN: &str = "saf0o-companion-auth-v3\0";
 const BUNDLE_DOMAIN: &str = "saf0o-companion-key-bundle-v3\0";
 const MAX_TRANSCRIPT_BYTES: usize = 4 * 1024;
@@ -25,6 +25,10 @@ pub fn b64(bytes: &[u8]) -> String {
 /// Decodes canonical Base64URL of exactly `N` bytes. The engine rejects padding and stray trailing bits.
 pub fn unb64<const N: usize>(text: &str) -> Option<[u8; N]> {
     URL_SAFE_NO_PAD.decode(text).ok()?.try_into().ok()
+}
+
+pub fn unb64_text(text: &str) -> Option<Vec<u8>> {
+    URL_SAFE_NO_PAD.decode(text).ok()
 }
 
 pub fn is_v4_uuid(text: &str) -> bool {
@@ -71,6 +75,12 @@ impl PublicKey {
 
     pub fn fingerprint(&self) -> String {
         b64(&Sha256::digest(format!("{}.{}", self.x, self.y)))
+    }
+
+    pub fn verify(&self, bytes: &[u8], signature: &str) -> bool {
+        let signature = unb64::<64>(signature).and_then(|bytes| Signature::from_slice(&bytes).ok());
+        let (Some(key), Some(signature)) = (self.verifying_key(), signature) else { return false };
+        key.verify(bytes, &signature).is_ok()
     }
 }
 
@@ -179,7 +189,7 @@ impl KeyBundle {
     pub fn role_key(&self, role: ChannelRole) -> &PublicKey {
         match role {
             ChannelRole::Control => &self.control,
-            ChannelRole::Page => &self.page,
+            ChannelRole::Page | ChannelRole::Rpc => &self.page,
         }
     }
 }
@@ -189,6 +199,14 @@ impl KeyBundle {
 pub enum ChannelRole {
     Control,
     Page,
+    /// The only channel of a local program.
+    Rpc,
+}
+
+impl ChannelRole {
+    fn peer_kind(self) -> &'static str {
+        if self == Self::Rpc { "native" } else { "companion" }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -242,7 +260,7 @@ impl Transcript {
         Self {
             protocol: PROTOCOL.into(),
             version: VERSION,
-            peer_kind: "companion".into(),
+            peer_kind: channel_role.peer_kind().into(),
             role: MessageRole::DesktopChallenge,
             channel_role,
             desktop,
@@ -262,7 +280,7 @@ impl Transcript {
         let digest = |text: &str| unb64::<32>(text).is_some();
         self.protocol == PROTOCOL
             && self.version == VERSION
-            && self.peer_kind == "companion"
+            && self.peer_kind == self.channel_role.peer_kind()
             && is_v4_uuid(&self.desktop.installation_id)
             && is_v4_uuid(&self.client.installation_id)
             && is_v4_uuid(&self.challenge_id)
@@ -290,11 +308,15 @@ impl Transcript {
             MessageRole::ClientResponse => &self.client.role_fingerprint,
             _ => &self.desktop.fingerprint,
         };
-        let verified = || {
-            let signature = Signature::from_slice(&unb64::<64>(signature)?).ok()?;
-            key.verifying_key()?.verify(&self.bytes()?, &signature).ok()
-        };
-        now < self.expires_at && key.fingerprint() == *signer && verified().is_some()
+        now < self.expires_at
+            && key.fingerprint() == *signer
+            && self.bytes().is_some_and(|bytes| key.verify(&bytes, signature))
+    }
+
+    /// The six digits both sides show while pairing.
+    pub fn code(&self) -> Option<String> {
+        let digest = Sha256::digest(self.bytes()?);
+        Some(format!("{:06}", u32::from_be_bytes([digest[0], digest[1], digest[2], digest[3]]) % 1_000_000))
     }
 }
 

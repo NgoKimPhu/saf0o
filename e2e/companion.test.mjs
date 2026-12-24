@@ -2,8 +2,9 @@
 // saf0o-companion for the client and saf0o for the `ws` package.
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { createHash, generateKeyPairSync, randomBytes, randomUUID, sign, verify } from 'node:crypto'
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
-import { createServer } from 'node:http'
+import { createServer, request as httpRequest } from 'node:http'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -294,4 +295,163 @@ test('trust and access survive a restart, and revoking ends both', async () => {
   assert.equal((await page.closed).reason, 'Extension credential revoked')
   const again = new Client('page', storage)
   await again.closed
+})
+
+const post = async (route, body, headers = {}) => {
+  const response = await fetch(`http://127.0.0.1:${wallet.port}${route}`, {
+    method: 'POST', headers, body: typeof body === 'string' ? body : JSON.stringify(body)
+  })
+  return { status: response.status, headers: response.headers, body: await response.json() }
+}
+const rpc = (method, params = [], extra = {}) => ({ id: 1, jsonrpc: '2.0', method, params, ...extra })
+// Node's fetch lets a program set Origin. A browser sets it itself.
+const web = async (method, params, extra) => (await post('/', rpc(method, params, extra), { origin: PAGE })).body
+
+// A local program written from the protocol alone. It shares no code with the wallet.
+class LocalApp {
+  constructor() {
+    const { publicKey, privateKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
+    const { x, y } = publicKey.export({ format: 'jwk' })
+    this.publicKey = { kty: 'EC', crv: 'P-256', x, y, ext: true, key_ops: ['verify'] }
+    this.key = { key: privateKey, dsaEncoding: 'ieee-p1363' }
+    this.hello = { installationId: randomUUID(), publicKey: this.publicKey, clientNonce: randomBytes(32).toString('base64url') }
+  }
+  sign(text) { return sign('sha256', Buffer.from(text), this.key).toString('base64url') }
+  answer({ desktop, transcript, signature }) {
+    const text = `saf0o-companion-auth-v3\0${JSON.stringify(transcript)}`
+    const desktopKey = { key: desktop.publicKey, format: 'jwk', dsaEncoding: 'ieee-p1363' }
+    assert.ok(verify('sha256', Buffer.from(text), desktopKey, Buffer.from(signature, 'base64url')))
+    const response = { ...transcript, role: 'client-response' }
+    return {
+      protocol: transcript.protocol, version: 3, step: 'prove', transcript: response,
+      signature: this.sign(`saf0o-companion-auth-v3\0${JSON.stringify(response)}`)
+    }
+  }
+  proof(route, body) {
+    const proof = {
+      protocol: 'saf0o-companion-auth', version: 3, role: 'rpc', sessionId: this.sessionId,
+      requestNonce: randomBytes(32).toString('base64url'), expiresAt: Date.now() + 20_000, path: route,
+      bodySha256: createHash('sha256').update(body).digest('hex')
+    }
+    return { ...proof, signature: this.sign(`saf0o-native-request-v3\0${JSON.stringify(proof)}`) }
+  }
+  async connect() {
+    const { body } = await post('/native/v3/challenge', this.hello)
+    const done = await post('/native/v3/prove', this.answer(body))
+    this.sessionId = done.body.sessionId
+    return { code: body.pairingCode, ...done }
+  }
+  header(body) {
+    const proof = JSON.stringify(this.proof('/native/v3/rpc', body))
+    return { 'x-saf0o-native-proof': Buffer.from(proof).toString('base64url') }
+  }
+  async call(method, params, extra) {
+    const body = JSON.stringify(rpc(method, params, extra))
+    return (await post('/native/v3/rpc', body, this.header(body))).body
+  }
+}
+
+test('plain HTTP serves web pages only, with the permissions of their origin', async () => {
+  assert.equal((await post('/', rpc('eth_chainId'))).status, 401)
+  assert.equal((await post('/', rpc('eth_chainId'), { origin: 'null' })).status, 401)
+  assert.equal((await post('/other', rpc('eth_chainId'), { origin: PAGE })).status, 404)
+  assert.equal((await post('/', '{', { origin: PAGE })).status, 400)
+  assert.equal((await post('/', 'x'.repeat(1024 * 1024 + 1), { origin: PAGE })).status, 413)
+  // The page was given access through the companion. Over HTTP it is another client.
+  assert.deepEqual((await web('eth_accounts')).result, [])
+  assert.equal((await web('personal_sign', ['0x00', ACCOUNT])).error.code, 4100)
+  const answer = await post('/', rpc('eth_chainId'), { origin: PAGE })
+  assert.equal(answer.headers.get('access-control-allow-origin'), '*')
+  assert.equal(answer.body.result, '0x1')
+  const preflight = await fetch(`http://127.0.0.1:${wallet.port}/`, { method: 'OPTIONS', headers: { origin: PAGE } })
+  assert.equal(preflight.status, 200)
+})
+
+test('HTTP refuses a rebound host and reads a body sent in chunks', async () => {
+  const send = (headers, chunks) => new Promise((resolve, reject) => {
+    const request = httpRequest({ port: wallet.port, host: '127.0.0.1', method: 'POST', headers }, (response) => {
+      let text = ''
+      response.on('data', (data) => { text += data }).on('end', () => resolve([response.statusCode, JSON.parse(text)]))
+    })
+    request.on('error', reject)
+    for (const chunk of chunks) request.write(chunk)
+    request.end()
+  })
+  const text = JSON.stringify(rpc('eth_chainId'))
+  assert.equal((await send({ origin: PAGE, host: 'evil.example' }, [text]))[0], 421)
+  const [status, body] = await send({ origin: PAGE }, [text.slice(0, 9), text.slice(9)])
+  assert.deepEqual([status, body.result], [200, '0x1'])
+})
+
+test('HTTP clients fetch their events, and only their own', async () => {
+  const { result } = await web('eth_subscribe', ['chainChanged'], { pollId: 'tab-1' })
+  assert.deepEqual((await web('eth_pollSubscriptions', ['tab-1', 'immediate'])).result, [])
+  const waiting = web('eth_pollSubscriptions', ['tab-1'])
+  const other = web('eth_pollSubscriptions', ['tab-2', 'immediate'])
+  await web('wallet_switchEthereumChain', [{ chainId: '0xa' }])
+  const [event] = (await waiting).result.map((text) => JSON.parse(text))
+  assert.deepEqual(event.params, { subscription: result, result: '0xa' })
+  assert.deepEqual((await other).result, [])
+  assert.equal((await web('eth_subscribe', ['chainChanged'])).error.code, -32602)
+  assert.equal((await web('eth_unsubscribe', [result], { chainId: '0x1' })).result, true)
+  assert.equal((await web('eth_unsubscribe', [result], { chainId: '0x1' })).result, false)
+})
+
+test('a local program pairs once and signs each request', async () => {
+  const app = new LocalApp()
+  const paired = app.connect()
+  const code = await wallet.until('pairing', Boolean)
+  await wallet.command(`pair ${code} yes`)
+  const { status, code: shown } = await paired
+  assert.deepEqual([status, shown], [200, code])
+  assert.equal((await app.call('eth_chainId')).result, '0x1')
+  assert.equal((await app.call('personal_sign', ['0x00', ACCOUNT])).error.code, 4100)
+
+  const body = JSON.stringify(rpc('eth_chainId'))
+  const header = app.header(body)
+  assert.equal((await post('/native/v3/rpc', body, header)).status, 200)
+  assert.equal((await post('/native/v3/rpc', body, header)).status, 401, 'a copied request must not work twice')
+  assert.equal((await post('/native/v3/rpc', body.replace('chainId', 'accounts'), app.header(body))).status, 401)
+  assert.equal((await post('/native/v3/rpc', body)).status, 401)
+  assert.equal((await post('/native/v3/rpc', body, { ...app.header(body), origin: PAGE })).status, 403)
+
+  const known = await app.connect()
+  assert.equal(known.status, 200)
+  assert.equal(await wallet.command('pairing'), null)
+  const thief = new LocalApp()
+  const { body: challenge } = await post('/native/v3/challenge', app.hello)
+  assert.equal((await post('/native/v3/prove', thief.answer(challenge))).status, 401)
+
+  // The same key over a WebSocket.
+  const socket = raw('?identity=saf0o-native&role=rpc&version=3', {})
+  const closed = new Promise((resolve) => socket.once('close', (_, reason) => resolve(String(reason))))
+  const next = () => new Promise((resolve) => socket.once('message', (data) => resolve(JSON.parse(data))))
+  const say = (step) => { const reply = next(); socket.send(JSON.stringify({ type: 'saf0o-native-auth', version: 3, ...step })); return reply }
+  await new Promise((resolve) => socket.once('open', resolve))
+  const done = await say(app.answer(await say({ step: 'hello', ...app.hello })))
+  assert.equal(done.step, 'authenticated')
+  app.sessionId = done.sessionId
+  const reply = next()
+  socket.send(JSON.stringify({
+    type: 'saf0o-native-rpc', version: 3, proof: app.proof('/native/v3/ws', body),
+    payloadBase64: Buffer.from(body).toString('base64url')
+  }))
+  assert.equal((await reply).result, '0x1')
+
+  assert.equal(await wallet.command('revoke-local-apps'), 1)
+  assert.equal(await closed, 'Native credential revoked')
+  assert.equal((await post('/native/v3/rpc', body, app.header(body))).status, 401)
+})
+
+test('a program that stops waiting withdraws the pairing question', async () => {
+  const app = new LocalApp()
+  const { body } = await post('/native/v3/challenge', app.hello)
+  const leave = new AbortController()
+  const asked = fetch(`http://127.0.0.1:${wallet.port}/native/v3/prove`, {
+    method: 'POST', body: JSON.stringify(app.answer(body)), signal: leave.signal
+  }).catch(() => {})
+  await wallet.until('pairing', Boolean)
+  leave.abort()
+  await asked
+  await wallet.until('pairing', (code) => code === null)
 })
