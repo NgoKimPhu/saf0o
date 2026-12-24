@@ -71,6 +71,13 @@ async fn main() -> std::io::Result<()> {
                     json!(found.map_or_else(|error| error.message, |address| format!("{address:?}").to_lowercase()))
                 }
                 ["service-key", name, value] => json!(wallet.secrets.set(name, value).map_err(|e| e.to_string()).err()),
+                ["scan"] => json!(runtime.block_on(wallet.scan_activity(1)).map_err(|error| error.message).err()),
+                ["seen"] => json!(wallet.read(|main| main.seen.clone())),
+                ["answers"] => json!(wallet.read(|main| main.answers())),
+                ["clear-activity"] => {
+                    wallet.clear_activity();
+                    json!(true)
+                }
                 ["set", name, value] => {
                     wallet.set_setting(name, serde_json::from_str(value).expect("JSON"));
                     json!(true)

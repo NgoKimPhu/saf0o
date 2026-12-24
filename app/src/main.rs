@@ -190,14 +190,20 @@ impl Ui {
     /// others can see the screen.
     fn notify(&self, event: &Event) {
         let on = self.wallet.read(|main| main.rest.get("transactionNotifications").is_none_or(|on| on != false));
-        let (Event::Finished(id) | Event::Slow(id)) = event else { return };
-        let Some(record) = self.wallet.record(id).filter(|_| on) else { return };
-        let text = match record.state {
-            State::Pending => "A transaction is still pending",
-            State::Confirmed => "A transaction is done",
-            State::Failed => "A transaction failed",
-            State::Replaced => "A transaction was replaced",
-            State::Lost => "A transaction was not sent",
+        let state = |id: &str| self.wallet.record(id).map(|record| record.state);
+        let text = match event {
+            _ if !on => return,
+            Event::Seen(seen) if seen.from == seen.account => "Another wallet sent a transaction from your account",
+            Event::Seen(_) => "An account received something",
+            Event::Finished(id) | Event::Slow(id) => match state(id) {
+                Some(State::Pending) => "A transaction is still pending",
+                Some(State::Confirmed) => "A transaction is done",
+                Some(State::Failed) => "A transaction failed",
+                Some(State::Replaced) => "A transaction was replaced",
+                Some(State::Lost) => "A transaction was not sent",
+                None => return,
+            },
+            _ => return,
         };
         let shared = self.clone();
         platform::notify(text, move || {
@@ -583,6 +589,8 @@ fn connect(app: &App, ui: &Ui) {
             app.set_message("Another app uses this shortcut. Choose another one".into());
         }
     });
+    on!(on_refresh, |ui, app| view::refresh(&app, &ui.wallet));
+    on!(on_clear_activity, |ui, app| ui.wallet.clear_activity());
     on!(on_set_key, |ui, app, name, value| {
         app.set_message(SharedString::new());
         if let Err(error) = ui.wallet.secrets.set(&name, value.trim()) {
@@ -903,6 +911,25 @@ mod pictures {
             for (address, name) in [(to, "Bank"), (Address::repeat_byte(0x33), "Alice")] {
                 ui.wallet.save_contact(&address.to_string(), name, "", name == "Bank", false).expect("contact");
             }
+            let change = |token, gain, amount| saf0o_core::simulate::Change { token, item: None, gain, amount };
+            let token = saf0o_core::operation::Token { symbol: "USDC".into(), decimals: 6 };
+            let seen = |byte, changes, call| saf0o_core::activity::Seen {
+                account,
+                chain: 1,
+                hash: alloy_primitives::B256::repeat_byte(byte),
+                block: 21_000_000,
+                at: saf0o_core::now_ms() - u64::from(byte) * 3_600_000,
+                from: if call { account } else { to },
+                to: Some(if call { usdc } else { account }),
+                failed: false,
+                call,
+                changes,
+                tokens: [(usdc, token.clone())].into(),
+            };
+            let received = seen(1, vec![change(None, true, one)], false);
+            let swapped =
+                seen(3, vec![change(None, false, one), change(Some(usdc), true, U256::from(250_120_000))], true);
+            ui.wallet.update(|main| main.seen = vec![received.clone(), swapped]);
             // Let the panel react to the requests above first.
             tokio::time::sleep(Duration::from_millis(500)).await;
             for (name, page) in [
@@ -956,6 +983,14 @@ mod pictures {
                 Box::new(|ui, app| {
                     ui.go(app, Page::Settings);
                     app.invoke_set_scale(2);
+                }),
+            )
+            .await;
+            step(
+                "record",
+                Box::new(move |ui, app| {
+                    app.set_record_id(format!("{}:{}", received.account, received.hash).into());
+                    ui.go(app, Page::Record);
                 }),
             )
             .await;

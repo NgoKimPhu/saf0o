@@ -12,7 +12,7 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, ens: {}, reverse: {} })
+  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -20,6 +20,13 @@ const text = (value) => '0x' + word(32) + word(value.length) + Buffer.from(value
 const answer = (method, params) => {
   switch (method) {
     case 'eth_chainId': return '0x1'
+    // `chain.chain` holds transactions { block, from, to, value, input, logs } that others sent.
+    case 'eth_getBlockByNumber': {
+      const number = Number(params[0])
+      const transactions = chain.chain.filter((tx) => tx.block === number)
+      return { number: params[0], hash: keccak256('0x' + word(number) + word(chain.fork)), timestamp: '0x' + Math.floor(Date.now() / 1000).toString(16), transactions }
+    }
+    case 'eth_getTransactionByHash': return chain.chain.find((tx) => tx.hash === params[0]) ?? null
     case 'eth_blockNumber': return '0x' + chain.block.toString(16)
     case 'eth_getBalance': return '0x' + chain.balance.toString(16)
     case 'eth_getTransactionCount': return '0x' + chain.nonce.toString(16)
@@ -28,11 +35,12 @@ const answer = (method, params) => {
     case 'eth_estimateGas':
       if (chain.estimate === 'fail') throw { code: 3, message: 'execution reverted: nope' }
       return chain.estimate
-    case 'eth_getLogs': return chain.logs
+    case 'eth_getLogs':
+      return [...chain.logs, ...chain.chain.filter((tx) => tx.block >= Number(params[0].fromBlock) && tx.block <= Number(params[0].toBlock)).flatMap((tx) => tx.logs.map((log) => ({ ...log, transactionHash: tx.hash, blockNumber: '0x' + tx.block.toString(16) })))]
     case 'eth_call':
       if (params[0].data.startsWith('0x82ad56cb')) {
         const [calls] = AbiCoder.defaultAbiCoder().decode(['(address,bool,bytes)[]'], '0x' + params[0].data.slice(10))
-        const results = calls.map(([to, , data]) => [true, answer(method, [{ to, data }])])
+        const results = calls.map(([to, , data]) => [true, answer(method, [{ to, data }, params[1]])])
         return AbiCoder.defaultAbiCoder().encode(['(bool,bytes)[]'], [results])
       }
       if (['0x0178b8bf', '0x3b3b57de', '0x691f3431'].includes(params[0].data.slice(0, 10))) {
@@ -41,6 +49,11 @@ const answer = (method, params) => {
         const name = Object.entries(chain.reverse).find(([owner]) => namehash(`${owner.slice(2)}.addr.reverse`) === node)?.[1]
         if (params[0].data.startsWith('0x691f3431')) return text(name)
         return '0x' + word(params[0].data.startsWith('0x0178b8bf') ? (address || name ? 1 : 0) : (address ?? 0))
+      }
+      if (params[0].data.startsWith('0x4d2301cc')) {
+        const owner = '0x' + params[0].data.slice(-40)
+        const paid = chain.chain.filter((tx) => tx.block <= Number(params[1]) && tx.to === owner)
+        return '0x' + word(paid.reduce((sum, tx) => sum + BigInt(tx.value), 0n))
       }
       if (params[0].data.startsWith('0xdd62ed3e')) return '0x' + word(chain.allowance)
       if (params[0].data.startsWith('0xc066a5b1')) return '0x' + word(chain.privileges[params[0].data.slice(-40)] ?? 0)
@@ -52,7 +65,11 @@ const answer = (method, params) => {
       if (chain.refuse) throw { code: -32000, message: chain.refuse }
       chain.mined.push(params[0])
       return keccak256(params[0])
-    case 'eth_getTransactionReceipt': return chain.receipts[params[0]] ?? null
+    case 'eth_getTransactionReceipt': {
+      const tx = chain.chain.find((tx) => tx.hash === params[0])
+      if (tx) return { transactionHash: tx.hash, blockNumber: '0x' + tx.block.toString(16), status: '0x1', logs: tx.logs }
+      return chain.receipts[params[0]] ?? null
+    }
     default: throw { code: -32601, message: method }
   }
 }

@@ -11,6 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::{
+    activity::{Cursor, Seen},
     api::{pairing::Credential, peer_auth::DesktopIdentity},
     assets::Holding,
     history::Record,
@@ -130,6 +131,12 @@ pub struct Main {
     /// Transactions this wallet sent, by request id.
     #[serde(default)]
     pub history: BTreeMap<String, Record>,
+    /// Transactions of the accounts that this wallet did not send, newest first.
+    #[serde(default)]
+    pub seen: Vec<Seen>,
+    /// Where the search for those stopped, by network.
+    #[serde(default)]
+    pub scans: BTreeMap<u64, Cursor>,
     /// Balances by account.
     #[serde(default)]
     pub holdings: BTreeMap<String, Vec<Holding>>,

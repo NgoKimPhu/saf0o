@@ -2,6 +2,7 @@
 
 pub mod abi;
 pub mod accounts;
+pub mod activity;
 pub mod allowances;
 pub mod ambire;
 pub mod api;

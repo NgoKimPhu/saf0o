@@ -16,6 +16,7 @@ use serde_json::Value;
 use tokio::sync::broadcast;
 
 use crate::{
+    activity::Seen,
     api::pairing::Pairing,
     chains::Chains,
     insight::Insights,
@@ -61,6 +62,8 @@ pub enum Event {
     Finished(String),
     /// A sent transaction is still pending after a while. Holds the record id.
     Slow(String),
+    /// Another wallet or person moved something in one of the accounts.
+    Seen(Box<Seen>),
     /// The wallet came on screen.
     Visible,
     /// The companion asked to show or hide the wallet.
@@ -123,6 +126,7 @@ impl Wallet {
         tokio::spawn(housekeeping(Arc::downgrade(&wallet)));
         tokio::spawn(crate::history::follow_blocks(Arc::downgrade(&wallet), wallet.events()));
         tokio::spawn(crate::assets::follow_assets(Arc::downgrade(&wallet), wallet.events()));
+        tokio::spawn(crate::activity::follow_activity(Arc::downgrade(&wallet)));
         tokio::spawn(crate::lock::watch(Arc::downgrade(&wallet)));
         Ok(wallet)
     }
@@ -272,6 +276,7 @@ impl Wallet {
         }
         let rejected = || Err(RpcError::new(4001, "User rejected the account request"));
         self.requests.finish(request_id, if allow { done() } else { rejected() });
+        self.note_answer(&request, allow);
         self.emit(Event::Changed);
     }
 
@@ -285,6 +290,9 @@ impl Wallet {
 
     /// Declines any request.
     pub fn decline(&self, request_id: &str) {
+        if let Some(request) = self.requests.get(request_id) {
+            self.note_answer(&request, false);
+        }
         self.requests
             .reject_unapproved(&RpcError::new(4001, "User rejected the request"), |request| request.id == request_id);
         self.emit(Event::Changed);

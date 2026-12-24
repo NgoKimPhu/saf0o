@@ -24,7 +24,9 @@ tests, then tick the item.
 - [ ] ENS names with other letters than a-z (ENSIP-15 tables). Refused with a message now
 - [x] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
       keeps its tray icon private (`main/notifications`, `transactionNotifications`)
-- [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
+- [x] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`).
+      Unlike the old app it reads balances and token logs, not every block, and it leaves out transfers of nothing (address
+      poisoning). It finds coins that came by a plain payment, like the old app, not those a contract paid out
 - [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
 - [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)

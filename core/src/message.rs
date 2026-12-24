@@ -269,6 +269,7 @@ impl Wallet {
         match signature {
             Ok(signature) => {
                 self.requests.finish(id, Ok(signature.into()));
+                self.note_answer(&request, true);
                 self.emit(Event::Changed);
                 Ok(())
             }

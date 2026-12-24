@@ -166,7 +166,7 @@ impl Wallet {
         let read = async |(chain, entries): (u64, Vec<Observed>)| {
             let calls: Vec<_> = entries.iter().map(allowance_call).collect();
             let names = futures_util::future::join_all(entries.iter().map(|entry| self.token(chain, entry.token)));
-            let (amounts, _) = tokio::join!(self.numbers(chain, &calls), names);
+            let (amounts, _) = tokio::join!(self.numbers(chain, &calls, "latest"), names);
             let amounts = amounts.unwrap_or_else(|_| vec![None; entries.len()]);
             let now = now_ms();
             let mut checks = self.allowance_checks.lock().unwrap();

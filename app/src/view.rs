@@ -1,10 +1,11 @@
 //! Turns the wallet's state into what the screens show. Nothing here changes the wallet.
 
-use alloy_primitives::{Address, U256};
+use alloy_primitives::{Address, B256, U256};
 use saf0o_core::{
     Wallet,
     abi::Action,
     accounts::can_sign,
+    activity::{Entry, Seen},
     allowances::{Allowance, Status as AllowanceStatus},
     ambire::key_change,
     assets::{Holding, format_units},
@@ -418,6 +419,158 @@ fn ago(then: u64) -> String {
     }
 }
 
+fn explorer_link(main: &Main, chain: u64, hash: impl std::fmt::Display) -> String {
+    let explorer = main.chain(chain).map(|chain| chain.explorer.trim_end_matches('/')).unwrap_or_default();
+    if explorer.starts_with("https://") { format!("{explorer}/tx/{hash}") } else { String::new() }
+}
+
+/// Transactions, signatures and connections of an account, newest first.
+fn activities(main: &Main, selected: &str, filter: i32) -> Vec<ActivityItem> {
+    let mut all: Vec<(u64, i32, ActivityItem)> = Vec::new();
+    let own = |account: Address| format!("{account:?}").eq_ignore_ascii_case(selected);
+    let records = main.history.values().filter(|record| own(record.operation.account));
+    all.extend(records.map(|record| (record.created_at, 1, activity(main, record))));
+    let seen = main.seen.iter().filter(|seen| own(seen.account));
+    all.extend(seen.map(|seen| (seen.at, 1, seen_item(main, seen))));
+    let answers = main.answers().into_iter().filter(|entry| entry.account.eq_ignore_ascii_case(selected));
+    all.extend(answers.map(|entry| {
+        let kind = match entry.kind.as_str() {
+            "sign" | "signTypedData" | "signErc20Permit" => 2,
+            "access" | "addChain" | "switchChain" | "addToken" => 3,
+            _ => 1,
+        };
+        (entry.created_at, kind, answer_item(main, &entry))
+    }));
+    all.retain(|(_, kind, _)| filter == 0 || filter == *kind);
+    all.sort_by_key(|(at, ..)| std::cmp::Reverse(*at));
+    all.into_iter().map(|(.., item)| item).collect()
+}
+
+fn change_text(main: &Main, seen: &Seen, change: &saf0o_core::simulate::Change) -> String {
+    let (symbol, decimals) = match change.token {
+        None => coin(main, seen.chain),
+        Some(token) => {
+            seen.tokens.get(&token).map_or_else(|| (short(token), 0), |token| (token.symbol.clone(), token.decimals))
+        }
+    };
+    match change.item {
+        Some(item) => format!("{symbol} #{}", item.to_string().chars().take(12).collect::<String>()),
+        None => format!("{} {symbol}", amount(change.amount, decimals, 6)),
+    }
+}
+
+fn seen_title(main: &Main, seen: &Seen) -> String {
+    let name = |address: Address| main.name_of(address).map_or_else(|| short(address), str::to_owned);
+    let texts = |gain: bool| {
+        let some =
+            seen.changes.iter().filter(|change| change.gain == gain).map(|change| change_text(main, seen, change));
+        some.collect::<Vec<_>>().join(", ")
+    };
+    match (texts(true).as_str(), texts(false).as_str(), seen.to) {
+        ("", "", Some(to)) => format!("Call {}", name(to)),
+        ("", "", None) => "Create a contract".into(),
+        (gained, "", _) => format!("Received {gained}"),
+        ("", lost, Some(to)) if !seen.call => format!("Sent {lost} to {}", name(to)),
+        ("", lost, _) => format!("Sent {lost}"),
+        (gained, lost, _) => format!("{lost} for {gained}"),
+    }
+}
+
+fn seen_item(main: &Main, seen: &Seen) -> ActivityItem {
+    ActivityItem {
+        id: format!("{}:{}", seen.account, seen.hash).into(),
+        title: seen_title(main, seen).into(),
+        detail: format!("{} · {} · outside Saf0o", chain_name(main, seen.chain), ago(seen.at)).into(),
+        state: if seen.failed { "Failed" } else { "Done" }.into(),
+        link: explorer_link(main, seen.chain, seen.hash).into(),
+        tone: if seen.failed { 2 } else { 1 },
+        details: true,
+        ..ActivityItem::default()
+    }
+}
+
+/// An answer to an app, or a transaction the old app wrote down.
+fn answer_item(main: &Main, entry: &Entry) -> ActivityItem {
+    let title = match (entry.kind.as_str(), entry.observed["action"].as_str()) {
+        (_, Some("received")) => "Received something",
+        (_, Some("sent" | "transfer")) => "Sent something",
+        (_, Some("approve")) => "Token approval",
+        (_, Some("deploy")) => "Create a contract",
+        ("sign", _) => "Signed message",
+        ("signTypedData", _) => "Signed data",
+        ("signErc20Permit", _) => "Signed token permission",
+        ("access", _) => "Connection",
+        ("addChain", _) => "New network",
+        ("switchChain", _) => "Network change",
+        ("addToken", _) => "New token",
+        ("walletCalls", _) => "Batch of calls",
+        ("eip7702Revoke", _) => "Account upgrade change",
+        _ => "Transaction",
+    };
+    let (state, tone) = match entry.outcome.as_str() {
+        "completed" | "confirmed" | "verified-clearance" => ("Done", 1),
+        "declined" | "canceled" => ("Declined", 0),
+        "failed" => ("Failed", 2),
+        "replaced" => ("Replaced", 0),
+        _ => ("Unknown", 0),
+    };
+    let origin = main.origins.get(&entry.origin).map_or(entry.origin.as_str(), |origin| origin.name.as_str());
+    let origin = origin.contains("://").then(|| host(origin));
+    let mut detail: Vec<String> = entry.chain_id.map(|chain| chain_name(main, chain)).into_iter().collect();
+    detail.push(ago(entry.created_at));
+    detail.extend(origin);
+    let hash = entry.observed["hash"].as_str().filter(|hash| hash.parse::<B256>().is_ok());
+    let link = entry.chain_id.zip(hash).map(|(chain, hash)| explorer_link(main, chain, hash)).unwrap_or_default();
+    ActivityItem {
+        id: entry.id.as_str().into(),
+        title: title.into(),
+        detail: detail.join(" · ").into(),
+        state: state.into(),
+        link: link.into(),
+        tone,
+        ..ActivityItem::default()
+    }
+}
+
+/// Everything known about one transaction in the list.
+fn record_lines(main: &Main, id: &str) -> Vec<Line> {
+    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
+    let mut lines = Vec::new();
+    if let Some(record) = main.history.get(id) {
+        lines.push(line("What", title(main, &record.operation), false));
+        lines.push(line("Network", chain_name(main, record.operation.chain), false));
+        lines.push(line("Asked by", record.origin.clone(), false));
+        lines.push(line("When", ago(record.created_at), false));
+        lines.push(line("From", party(main, record.operation.sender), true));
+        lines.extend(record.operation.calls.iter().filter_map(|call| Some(line("To", party(main, call.to?), true))));
+        lines.extend(
+            paid_fee(record).map(|fee| line("Fee paid", fee_text(main, "", record.operation.chain, fee).0, true)),
+        );
+        for sent in &record.sent {
+            lines.push(line("Hash", sent.hash.to_string(), true));
+            lines.push(line("Nonce", sent.nonce.to_string(), true));
+            let block =
+                sent.receipt.as_ref().and_then(|receipt| saf0o_core::gas::parse_quantity(&receipt["blockNumber"]));
+            lines.extend(block.map(|block| line("Block", block.to_string(), true)));
+            lines.extend(sent.error.clone().map(|error| line("Problem", error, false)));
+        }
+    } else if let Some(seen) = main.seen.iter().find(|seen| format!("{}:{}", seen.account, seen.hash) == id) {
+        lines.push(line("What", seen_title(main, seen), false));
+        lines.push(line("Network", chain_name(main, seen.chain), false));
+        lines.push(line("When", ago(seen.at), false));
+        lines.push(line("From", party(main, seen.from), true));
+        lines.extend(seen.to.map(|to| line("To", party(main, to), true)));
+        for change in &seen.changes {
+            let sign = if change.gain { "+" } else { "−" };
+            lines.push(line("Change", format!("{sign} {}", change_text(main, seen, change)), true));
+            lines.extend(change.token.map(|token| line("Token", token.to_string(), true)));
+        }
+        lines.push(line("Hash", seen.hash.to_string(), true));
+        lines.push(line("Block", seen.block.to_string(), true));
+    }
+    lines
+}
+
 fn activity(main: &Main, record: &Record) -> ActivityItem {
     let chain = record.operation.chain;
     let (state, tone) = match record.state {
@@ -427,11 +580,7 @@ fn activity(main: &Main, record: &Record) -> ActivityItem {
         State::Replaced => ("Replaced", 0),
         State::Lost => ("Not sent", 2),
     };
-    let explorer = main.chain(chain).map(|chain| chain.explorer.trim_end_matches('/')).unwrap_or_default();
-    let link = match record.sent.last() {
-        Some(sent) if explorer.starts_with("https://") => format!("{explorer}/tx/{}", sent.hash),
-        _ => String::new(),
-    };
+    let link = record.sent.last().map(|sent| explorer_link(main, chain, sent.hash)).unwrap_or_default();
     let error = record.sent.iter().find_map(|sent| sent.error.clone().filter(|_| !sent.accepted));
     let fee = paid_fee(record).map(|fee| fee_text(main, "", chain, fee).0);
     let mut detail = vec![chain_name(main, chain), ago(record.created_at)];
@@ -442,6 +591,7 @@ fn activity(main: &Main, record: &Record) -> ActivityItem {
         detail: detail.join(" · ").into(),
         state: state.into(),
         fee: Default::default(),
+        details: true,
         link: link.into(),
         pending: record.state == State::Pending,
         replaceable: record.state == State::Pending && record.sent.len() == 1 && !record.operation.mode.sets_code(),
@@ -727,13 +877,10 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         }
     }
 
-    let mut records: Vec<&Record> = main
-        .history
-        .values()
-        .filter(|record| format!("{:?}", record.operation.account).eq_ignore_ascii_case(&selected))
-        .collect();
-    records.sort_by_key(|record| std::cmp::Reverse(record.created_at));
-    app.set_activity(model(records.into_iter().map(|record| activity(&main, record))));
+    app.set_activity(model(activities(&main, &selected, app.get_activity_filter())));
+    if app.get_page() == Page::Record {
+        app.set_record(model(record_lines(&main, &app.get_record_id())));
+    }
     let contacts: Vec<ContactItem> = wallet
         .contacts()
         .into_iter()

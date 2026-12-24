@@ -14,7 +14,7 @@ use tokio::{sync::broadcast::error::RecvError, time::Instant};
 use crate::{Wallet, operation::Token, rpc::RpcResult, state::Main, wallet::Event, web};
 
 /// The same address on every supported network.
-const MULTICALL: Address = address!("cA11bde05977b3631167028862bE2a173976CA11");
+pub(crate) const MULTICALL: Address = address!("cA11bde05977b3631167028862bE2a173976CA11");
 /// Fits the response and gas limits of the public nodes.
 const CALLS_PER_REQUEST: usize = 400;
 const REFRESH: Duration = Duration::from_secs(60);
@@ -162,10 +162,15 @@ impl Wallet {
         self.read(|main| main.holdings.get(&account.to_lowercase()).cloned().unwrap_or_default())
     }
 
-    pub(crate) async fn numbers(&self, chain: u64, calls: &[(Address, Bytes)]) -> RpcResult<Vec<Option<U256>>> {
+    pub(crate) async fn numbers(
+        &self,
+        chain: u64,
+        calls: &[(Address, Bytes)],
+        block: &str,
+    ) -> RpcResult<Vec<Option<U256>>> {
         let mut numbers = Vec::with_capacity(calls.len());
         for part in calls.chunks(CALLS_PER_REQUEST) {
-            let params = json!([{ "to": MULTICALL, "data": encode_calls(part) }, "latest"]);
+            let params = json!([{ "to": MULTICALL, "data": encode_calls(part) }, block]);
             let result: Bytes = serde_json::from_value(self.chains.request(chain, "eth_call", params).await?)
                 .map_err(crate::rpc::RpcError::invalid_params)?;
             let part = decode_numbers(&result, part.len());
@@ -194,7 +199,7 @@ impl Wallet {
         }
         let calls: Vec<_> = tokens.keys().map(|token| (*token, balance_of(account))).collect();
         let native = self.chains.quantity(chain, "eth_getBalance", json!([account, "latest"]));
-        let (native, balances) = tokio::try_join!(native, self.numbers(chain, &calls))?;
+        let (native, balances) = tokio::try_join!(native, self.numbers(chain, &calls, "latest"))?;
         let mut found = vec![(None, coin, native)];
         for ((token, info), balance) in tokens.into_iter().zip(balances) {
             found.push((Some(token), info, balance.unwrap_or_default()));

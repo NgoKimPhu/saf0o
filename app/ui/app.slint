@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage } from "pages.slint";
 export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -31,6 +31,11 @@ export component App inherits Window {
     in property <[RequestItem]> requests;
     in property <Review> review;
     in property <[ActivityItem]> activity;
+    in-out property <int> activity-filter;
+    in-out property <string> record-id;
+    in property <[Line]> record;
+    callback refresh();
+    callback clear-activity();
     in property <[AppItem]> apps;
     in property <[Companion]> companions;
     in property <[NetworkItem]> networks;
@@ -156,6 +161,12 @@ export component App inherits Window {
         if page == Page.activity: ActivityPage {
             width: 100%; height: 100%; items: root.activity; message: root.message;
             go(page) => { root.navigate(page); } link(url) => { root.link(url); } replace(id, cancel) => { root.replace(id, cancel); }
+            filter <=> root.activity-filter; filtered => { root.refresh(); } clear => { root.clear-activity(); }
+            open(id) => { root.record-id = id; root.navigate(Page.record); }
+        }
+        if page == Page.record: RecordPage {
+            width: 100%; height: 100%; lines: root.record;
+            go(page) => { root.navigate(page); } copy(text) => { root.copy(text); }
         }
         if page == Page.apps: AppsPage {
             width: 100%; height: 100%; apps: root.apps; companions: root.companions;

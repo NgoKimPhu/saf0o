@@ -148,6 +148,11 @@ impl Main {
         self.rest.insert(RECENT.into(), json!(uses));
     }
 
+    pub(crate) fn forget_recipients(&mut self) {
+        self.rest.insert(MEMORY.into(), json!({}));
+        self.rest.insert(RECENT.into(), json!([]));
+    }
+
     /// Newest first, each address once.
     pub fn recent_recipients(&self) -> Vec<Address> {
         let mut all = Vec::new();

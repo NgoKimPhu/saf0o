@@ -174,12 +174,14 @@ impl Wallet {
     }
 
     pub async fn answer_watch_token(&self, id: &str) -> RpcResult<()> {
-        let request = self.requests.approve(id);
-        let Some(Pending { kind: Kind::WatchToken { token, .. }, chain, .. }) = request else {
-            return Err(RpcError::new(-32603, "This request is no longer available"));
-        };
-        match self.add_token(chain, &token.to_string()).await {
-            Ok(()) => self.requests.finish(id, Ok(json!(true))),
+        let gone = || RpcError::new(-32603, "This request is no longer available");
+        let request = self.requests.approve(id).ok_or_else(gone)?;
+        let Kind::WatchToken { token, .. } = &request.kind else { return Err(gone()) };
+        match self.add_token(request.chain, &token.to_string()).await {
+            Ok(()) => {
+                self.requests.finish(id, Ok(json!(true)));
+                self.note_answer(&request, true);
+            }
             Err(error) => {
                 self.requests.reopen(id);
                 return Err(error);
@@ -432,9 +434,10 @@ impl Wallet {
     /// The user's answer to a suggested network. The RPC must prove it serves that chain first.
     pub async fn answer_add_chain(self: &Arc<Self>, request_id: &str, allow: bool) -> Result<(), &'static str> {
         let Some(request) = self.requests.get(request_id) else { return Err("The request is no longer open") };
-        let Kind::AddChain(chain) = request.kind else { return Err("The request is not about a network") };
+        let Kind::AddChain(chain) = &request.kind else { return Err("The request is not about a network") };
         if !allow {
             self.requests.finish(request_id, Err(RpcError::new(4001, "User declined transaction")));
+            self.note_answer(&request, false);
             self.emit(Event::Request);
             return Ok(());
         }
@@ -442,9 +445,10 @@ impl Wallet {
         if self.requests.approve(request_id).is_none() {
             return Err("The request is no longer open");
         }
-        self.add_network(&chain, &url);
+        self.add_network(chain, &url);
         self.switch_origin_chain(&request.origin_id, chain.id);
         self.requests.finish(request_id, done());
+        self.note_answer(&request, true);
         self.emit(Event::Request);
         Ok(())
     }

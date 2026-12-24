@@ -399,3 +399,36 @@ test('a review names the contract, explains the call and warns about a flagged a
   await wallet.command('set metasleuthLabels false')
   await wallet.command('service-key etherscan ')
 })
+
+test('payments from others are found, worthless ones are not, and replaced blocks take them back', async () => {
+  const stranger = '0x' + '77'.repeat(20)
+  const padded = (address) => '0x' + address.slice(2).padStart(64, '0')
+  const transfer = (amount) => ({ address: TOKEN, topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', padded(stranger), padded(account)], data: '0x' + word(amount) })
+  const sent = (byte, block, fields) => ({ hash: '0x' + byte.repeat(32), block, from: stranger, to: TOKEN, value: '0x0', input: '0x', logs: [], ...fields })
+  assert.equal(await wallet.command('scan'), null)
+  chain.block += 60
+  chain.chain = [
+    sent('c1', chain.block - 40, { to: account, value: '0x5' }),
+    sent('c2', chain.block - 20, { input: '0x01', logs: [transfer(7)] }),
+    sent('c3', chain.block - 10, { input: '0x01', logs: [transfer(0)] })
+  ]
+  assert.equal(await wallet.command('scan'), null)
+  const seen = await wallet.command('seen')
+  assert.deepEqual(seen.map(({ hash }) => hash.slice(0, 4)).sort(), ['0xc1', '0xc2'])
+  assert.deepEqual(seen.find(({ hash }) => hash.startsWith('0xc2')).changes, [{ token: TOKEN, item: null, gain: true, amount: '0x7' }])
+  chain.block += 5
+  chain.fork = 1
+  chain.chain = []
+  assert.equal(await wallet.command('scan'), null)
+  assert.deepEqual(await wallet.command('seen'), [])
+})
+
+test('answers to apps are listed until the user clears them', async () => {
+  const answered = request('personal_sign', ['0x' + Buffer.from('hi').toString('hex'), account])
+  await review()
+  await wallet.command('decline')
+  await answered
+  assert.deepEqual((({ type, outcome }) => ({ type, outcome }))((await wallet.command('answers'))[0]), { type: 'sign', outcome: 'declined' })
+  await wallet.command('clear-activity')
+  assert.deepEqual(await wallet.command('answers'), [])
+})

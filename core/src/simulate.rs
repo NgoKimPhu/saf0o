@@ -55,31 +55,36 @@ impl Wallet {
 fn parse(result: &Value, account: Address, expected: usize) -> Option<Simulation> {
     let calls = result[0]["calls"].as_array().filter(|calls| calls.len() == expected)?;
     let mut simulation = Simulation::default();
-    let mut totals: BTreeMap<(Option<Address>, Option<U256>), (U256, U256)> = BTreeMap::new();
+    let mut logs = Vec::new();
     for call in calls {
         simulation.gas_used.push(parse_quantity(&call["gasUsed"])?.try_into().ok()?);
         if call["status"] != "0x1" && simulation.failure.is_none() {
             let reason = call["error"]["message"].as_str().unwrap_or("the call reverts");
             simulation.failure = Some(plain(reason));
         }
-        for log in call["logs"].as_array().into_iter().flatten() {
-            let Some(Moved { token, item, from, to, amount }) = moved(log) else { continue };
-            let total = totals.entry((token, item)).or_default();
-            if to == account {
-                total.0 = total.0.saturating_add(amount);
-            }
-            if from == account {
-                total.1 = total.1.saturating_add(amount);
-            }
-        }
+        logs.extend(call["logs"].as_array().into_iter().flatten());
     }
-    for ((token, item), (gained, lost)) in totals {
-        let amount = gained.abs_diff(lost);
-        if !amount.is_zero() {
-            simulation.changes.push(Change { token, item, gain: gained > lost, amount });
-        }
-    }
+    simulation.changes = net_changes(logs, account);
     Some(simulation)
+}
+
+/// What an account gained and lost in total, from the logs of token moves.
+pub(crate) fn net_changes<'a>(logs: impl IntoIterator<Item = &'a Value>, account: Address) -> Vec<Change> {
+    let mut totals: BTreeMap<(Option<Address>, Option<U256>), (U256, U256)> = BTreeMap::new();
+    for Moved { token, item, from, to, amount } in logs.into_iter().filter_map(moved) {
+        let total = totals.entry((token, item)).or_default();
+        if to == account {
+            total.0 = total.0.saturating_add(amount);
+        }
+        if from == account {
+            total.1 = total.1.saturating_add(amount);
+        }
+    }
+    let change = |((token, item), (gained, lost)): (_, (U256, U256))| {
+        let amount = gained.abs_diff(lost);
+        (!amount.is_zero()).then_some(Change { token, item, gain: gained > lost, amount })
+    };
+    totals.into_iter().filter_map(change).collect()
 }
 
 struct Moved {
