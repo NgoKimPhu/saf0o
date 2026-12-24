@@ -1,6 +1,7 @@
 //! Wallet core: state, permissions, chains and the local companion API. No UI code.
 
 pub mod abi;
+pub mod accounts;
 pub mod api;
 pub mod assets;
 pub mod chains;

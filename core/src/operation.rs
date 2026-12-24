@@ -49,6 +49,15 @@ pub enum Mode {
     Delegated,
     /// Like `Delegated`, and the same transaction gives the account that code.
     Upgrade,
+    /// No calls: one transaction that removes the account's code.
+    Downgrade,
+}
+
+impl Mode {
+    /// Signed as a `Delegation`, which uses two nonces.
+    pub fn sets_code(self) -> bool {
+        matches!(self, Self::Upgrade | Self::Downgrade)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -145,6 +154,9 @@ impl Operation {
         if self.mode == Mode::Direct {
             return Ok(self.calls.clone());
         }
+        if self.mode == Mode::Downgrade {
+            return Ok(vec![Call { to: Some(self.account), value: U256::ZERO, data: Bytes::new() }]);
+        }
         let data = abi::execute_by_sender(&self.calls)
             .ok_or_else(|| RpcError::invalid_params("a batch cannot create contracts"))?;
         Ok(vec![Call { to: Some(self.account), value: U256::ZERO, data }])
@@ -177,7 +189,7 @@ impl Operation {
             chain: self.chain,
             authority: self.account,
             nonce,
-            delegate: Some(tx::AMBIRE),
+            delegate: (self.mode == Mode::Upgrade).then_some(tx::AMBIRE),
             data: call.data,
             gas_limit: self.gas_limits.first().copied().unwrap_or_default(),
             max_fee: self.fees.max,
@@ -528,7 +540,7 @@ impl Wallet {
         let [sent] = record.sent.as_slice() else {
             return Err(internal("Only a single transaction can be replaced"));
         };
-        if record.operation.mode == Mode::Upgrade {
+        if record.operation.mode.sets_code() {
             return Err(internal("An account upgrade cannot be replaced"));
         }
         let old = record.operation.fees.clone();
@@ -608,6 +620,7 @@ impl Wallet {
                 }
                 operation.changes = simulation.changes;
             }
+            None if operation.mode == Mode::Downgrade => {}
             None => operation.notes.push("This network could not simulate the result".into()),
         }
         self.describe(operation).await;
@@ -643,7 +656,7 @@ impl Wallet {
             Mode::Upgrade => json!([request, "latest", upgraded_code(operation.account)]),
             _ => json!([request]),
         };
-        let extra = if operation.mode == Mode::Upgrade { AUTHORIZATION_GAS } else { 0 };
+        let extra = if operation.mode.sets_code() { AUTHORIZATION_GAS } else { 0 };
         match self.chains.quantity(operation.chain, "eth_estimateGas", params).await {
             Ok(gas) => {
                 let gas = u64::try_from(gas).unwrap_or(u64::MAX / 4).min(u64::MAX / 4) + extra;
@@ -661,7 +674,7 @@ impl Wallet {
         let mut total = U256::ZERO;
         for transaction in operation.transactions(operation.nonce.unwrap_or(u64::from(u32::MAX)))? {
             let mut bytes = transaction.unsigned();
-            if operation.mode == Mode::Upgrade {
+            if operation.mode.sets_code() {
                 // The authorization with its signature.
                 bytes.extend(crate::random::<100>());
             }
@@ -846,7 +859,7 @@ impl Wallet {
             None => pending.max(self.next_local_nonce(chain, operation.sender, mined)),
         };
         let signed = self.signers.with_key(operation.sender, |key| {
-            if operation.mode == Mode::Upgrade {
+            if operation.mode.sets_code() {
                 let signed = operation.delegation(nonce)?.sign(key).map_err(internal)?;
                 return Ok(vec![(nonce, signed)]);
             }
@@ -867,7 +880,7 @@ impl Wallet {
                     && record.created_at > cutoff
             });
             let next = |record: &Record| {
-                let used = if record.operation.mode == Mode::Upgrade { 2 } else { 1 };
+                let used = if record.operation.mode.sets_code() { 2 } else { 1 };
                 record.sent.iter().filter(|sent| sent.accepted).map(move |sent| sent.nonce + used).max()
             };
             ours.filter_map(next).max().unwrap_or(mined)
@@ -941,7 +954,7 @@ impl Wallet {
 /// Addresses whose code decides what the operation does.
 fn involved(operation: &Operation) -> Vec<Address> {
     let mut addresses = vec![operation.account, operation.sender];
-    if operation.mode != Mode::Direct {
+    if matches!(operation.mode, Mode::Delegated | Mode::Upgrade) {
         addresses.push(tx::AMBIRE);
     }
     for (call, action) in operation.actions() {

@@ -1,0 +1,266 @@
+//! What the user changes in the wallet itself: accounts, their keys, networks and tokens.
+
+use std::{collections::HashSet, sync::Arc};
+
+use alloy_primitives::Address;
+use serde_json::{Value, json};
+
+use crate::{
+    Wallet, chains,
+    keys::Secret,
+    now_ms,
+    operation::{Mode, Operation},
+    rpc::{RpcError, RpcResult},
+    signers::Kind,
+    state::{Endpoint, Main},
+    wallet::Event,
+};
+
+fn failed(message: impl Into<String>) -> RpcError {
+    RpcError::new(-32000, message)
+}
+
+fn id(address: Address) -> String {
+    format!("{address:?}").to_lowercase()
+}
+
+impl Main {
+    /// The name the user gave an address, as an own account or a contact.
+    pub fn name_of(&self, address: Address) -> Option<&str> {
+        let id = id(address);
+        let account = self.accounts.get(&id).and_then(|account| account["name"].as_str());
+        let contact = || self.rest.get("addressBook")?.get(&id)?["name"].as_str();
+        account.or_else(contact).filter(|name| !name.is_empty())
+    }
+}
+
+impl Wallet {
+    /// Imports a recovery phrase or a private key and selects its first account. Slow: it hashes the password.
+    pub fn import_secret(&self, secret: Secret, password: &str, name: &str) -> RpcResult<()> {
+        let signer = self.signers.add(secret, password)?;
+        let first = signer.addresses[0].parse().map_err(|_| failed("Invalid key"))?;
+        self.insert_account(first, name, signer.kind, &signer.id);
+        self.select_account(&id(first));
+        Ok(())
+    }
+
+    /// Adds the next unused account of a recovery phrase and selects it.
+    pub fn add_next_account(&self, signer_id: &str) -> RpcResult<()> {
+        let signer = self.signers.list().into_iter().find(|signer| signer.id == signer_id);
+        let signer = signer.ok_or_else(|| failed("Unknown signer"))?;
+        let next = self.read(|main| {
+            let addresses = signer.addresses.iter().filter_map(|address| address.parse::<Address>().ok());
+            addresses.into_iter().find(|address| !main.accounts.contains_key(&id(*address)))
+        });
+        let next = next.ok_or_else(|| failed("Every account of this signer is in use"))?;
+        self.insert_account(next, "", signer.kind, &signer.id);
+        self.select_account(&id(next));
+        Ok(())
+    }
+
+    pub fn watch_account(&self, address: &str, name: &str) -> RpcResult<()> {
+        let address = parse_address(address)?;
+        if self.read(|main| main.accounts.contains_key(&id(address))) {
+            return Err(failed("This account already exists"));
+        }
+        self.update(|main| main.accounts.insert(id(address), account(address, name, "address", None)));
+        self.select_account(&id(address));
+        Ok(())
+    }
+
+    fn insert_account(&self, address: Address, name: &str, kind: Kind, signer: &str) {
+        let kind = match kind {
+            Kind::Seed => "seed",
+            Kind::Ring => "ring",
+        };
+        self.update(|main| {
+            // An account that was only watched keeps its name and app permissions.
+            let entry = main.accounts.entry(id(address)).or_insert_with(|| account(address, name, kind, None));
+            entry["lastSignerType"] = kind.into();
+            entry["signer"] = signer.into();
+        });
+    }
+
+    pub fn rename_account(&self, address: &str, name: &str) {
+        let name = name.trim();
+        self.update(|main| {
+            if let Some(account) = main.accounts.get_mut(&address.to_lowercase()).filter(|_| !name.is_empty()) {
+                account["name"] = name.into();
+            }
+        });
+    }
+
+    /// Whether removing this account also deletes its key: no other account uses the same signer.
+    pub fn is_last_of_signer(&self, address: &str) -> Option<String> {
+        let address: Address = address.parse().ok()?;
+        let holds = |addresses: &[String]| addresses.iter().any(|text| text.parse() == Ok(address));
+        let signer = self.signers.list().into_iter().find(|signer| holds(&signer.addresses))?;
+        let used = |text: &String| {
+            text.parse().is_ok_and(|other: Address| {
+                other != address && self.read(|main| main.accounts.contains_key(&id(other)))
+            })
+        };
+        (!signer.addresses.iter().any(used)).then_some(signer.id)
+    }
+
+    pub fn remove_account(&self, address: &str) -> RpcResult<()> {
+        let address = address.to_lowercase();
+        if let Some(signer) = self.is_last_of_signer(&address) {
+            self.signers.remove(&signer).map_err(|error| failed(format!("Could not delete the key: {error}")))?;
+        }
+        let next = self.update(|main| {
+            let removed = main.accounts.remove(&address);
+            main.permissions.remove(&address);
+            main.blocked_apps.remove(&address);
+            main.holdings.remove(&address);
+            main.accounts.keys().next().cloned().filter(|_| removed.is_some_and(|account| account["active"] == true))
+        });
+        self.requests.reject_unapproved(&RpcError::new(4100, "The account was removed"), |request| {
+            request.account.eq_ignore_ascii_case(&address)
+        });
+        match next {
+            Some(next) => self.select_account(&next),
+            None => self.emit(Event::Accounts(None)),
+        }
+        Ok(())
+    }
+
+    /// Adds an RPC URL after it proved that it serves this chain. It is used first from now on.
+    pub async fn add_endpoint(self: &Arc<Self>, chain: u64, url: &str) -> RpcResult<()> {
+        let url = url.trim().to_owned();
+        let secure = |url: &url::Url| {
+            let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+            matches!(url.scheme(), "https" | "wss") || (local && matches!(url.scheme(), "http" | "ws"))
+        };
+        if !url::Url::parse(&url).is_ok_and(|url| secure(&url)) {
+            return Err(failed("Enter an https:// or wss:// address"));
+        }
+        if url.starts_with("http") {
+            chains::verify_rpc(std::slice::from_ref(&url), chain).await.map_err(failed)?;
+        }
+        self.change_chains(|main| {
+            if let Some(chain) = main.networks.ethereum.get_mut(&chain.to_string()) {
+                let endpoints = &mut chain.connection.endpoints;
+                let taken: HashSet<_> = endpoints.iter().map(|endpoint| endpoint.id.clone()).collect();
+                let free = (1..).find(|id| !taken.contains(&format!("rpc-{id}"))).unwrap_or_default();
+                endpoints.insert(0, Endpoint::custom(free, &url));
+            }
+        });
+        Ok(())
+    }
+
+    pub fn change_endpoint(self: &Arc<Self>, chain: u64, endpoint: &str, on: Option<bool>) {
+        self.change_chains(|main| {
+            if let Some(chain) = main.networks.ethereum.get_mut(&chain.to_string()) {
+                match on {
+                    None => chain.connection.endpoints.retain(|entry| entry.id != endpoint),
+                    Some(on) => {
+                        chain
+                            .connection
+                            .endpoints
+                            .iter_mut()
+                            .filter(|entry| entry.id == endpoint)
+                            .for_each(|e| e.on = on);
+                    }
+                }
+            }
+        });
+    }
+
+    /// Shows a token from now on, also while its balance is zero elsewhere.
+    pub async fn add_token(&self, chain: u64, address: &str) -> RpcResult<()> {
+        let token = parse_address(address)?;
+        let info = self.token(chain, token).await.ok_or_else(|| failed("This address is not a token here"))?;
+        self.update(|main| {
+            let tokens = main.rest.entry("tokens").or_insert_with(|| json!({ "custom": [], "known": {} }));
+            let entry = json!({ "chainId": chain, "address": id(token), "name": info.symbol, "symbol": info.symbol,
+                                "decimals": info.decimals, "logoURI": "" });
+            if let Some(list) = tokens["custom"].as_array_mut()
+                && !list.iter().any(|known| known["chainId"] == chain && known["address"] == entry["address"])
+            {
+                list.push(entry);
+            }
+        });
+        self.refresh_balances(false).await;
+        Ok(())
+    }
+
+    /// Removes the smart account code of an account, so it is a plain account again.
+    pub async fn propose_downgrade(self: &Arc<Self>, chain: u64, account: Address) -> RpcResult<String> {
+        let mut operation = Operation::new(chain, account, vec![]);
+        operation.mode = Mode::Downgrade;
+        self.propose(operation).await
+    }
+
+    /// Enabled chains on which the account runs smart account code.
+    pub async fn upgraded_chains(&self, account: Address) -> Vec<u64> {
+        let chains: Vec<u64> = self.read(|main| main.enabled_chains().iter().map(|chain| chain.id).collect());
+        let check = async |chain: u64| {
+            let code = self.code(chain, account).await.ok()?;
+            crate::operation::delegate_of(&code).map(|_| chain)
+        };
+        futures_util::future::join_all(chains.into_iter().map(check)).await.into_iter().flatten().collect()
+    }
+
+    pub fn set_setting(&self, name: &str, value: Value) {
+        self.update(|main| main.rest.insert(name.into(), value));
+    }
+}
+
+fn account(address: Address, name: &str, kind: &str, signer: Option<&str>) -> Value {
+    let name = if name.trim().is_empty() { "Account" } else { name.trim() };
+    json!({ "id": id(address), "address": id(address), "name": name, "lastSignerType": kind,
+            "signer": signer.unwrap_or_default(), "active": false, "status": "ok", "created": format!("new:{}", now_ms()) })
+}
+
+/// Accepts lower case, or a correct checksum. A wrong checksum is a typing error.
+pub fn parse_address(text: &str) -> RpcResult<Address> {
+    let text = text.trim();
+    let address: Address =
+        text.parse().ok().filter(|_| text.starts_with("0x")).ok_or_else(|| failed("This is not an address"))?;
+    let digits = &text[2..];
+    let plain = digits.to_lowercase() == digits || digits.to_uppercase() == digits;
+    if plain || address.to_string() == text { Ok(address) } else { Err(failed("The address has a typing error")) }
+}
+
+/// The account this wallet can sign for, if any.
+pub fn can_sign(wallet: &Wallet, address: &str) -> bool {
+    address.parse().is_ok_and(|address| wallet.signers.contains(address))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tx;
+
+    #[test]
+    fn a_mistyped_address_is_refused() {
+        let good = tx::AMBIRE.to_string();
+        assert_eq!(parse_address(&format!(" {good} ")).unwrap(), tx::AMBIRE);
+        assert!(parse_address(&good.to_lowercase()).is_ok());
+        let swapped = good.replacen("7F", "7f", 1).replacen("FC", "Fc", 1);
+        assert_ne!(swapped, good);
+        assert!(parse_address(&swapped).is_err());
+        assert!(parse_address(&good[2..]).is_err());
+    }
+
+    #[tokio::test]
+    async fn the_key_goes_only_with_its_last_account() {
+        let folder = std::env::temp_dir().join(format!("saf0o-{}", uuid::Uuid::new_v4()));
+        let wallet = Wallet::open(&folder).unwrap();
+        let phrase = Secret::new_phrase();
+        assert_eq!(phrase.split(' ').count(), 12);
+        wallet.import_secret(Secret::from_phrase(&phrase).unwrap(), "correct horse", "First").unwrap();
+        let signer = wallet.signers.list()[0].clone();
+        wallet.add_next_account(&signer.id).unwrap();
+        assert_eq!(wallet.read(Main::current_account).unwrap(), signer.addresses[1].to_lowercase());
+
+        wallet.remove_account(&signer.addresses[1]).unwrap();
+        assert_eq!(wallet.signers.list().len(), 1);
+        assert_eq!(wallet.read(Main::current_account).unwrap(), signer.addresses[0].to_lowercase());
+        assert_eq!(wallet.is_last_of_signer(&signer.addresses[0]), Some(signer.id));
+        wallet.remove_account(&signer.addresses[0]).unwrap();
+        assert!(wallet.signers.list().is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

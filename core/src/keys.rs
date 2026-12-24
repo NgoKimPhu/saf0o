@@ -123,6 +123,18 @@ pub enum Secret {
 }
 
 impl Secret {
+    /// Twelve random words with their checksum, as BIP-39 defines them.
+    pub fn new_phrase() -> Zeroizing<String> {
+        let words: Vec<&str> = include_str!("../assets/bip39-english.txt").lines().collect();
+        let entropy = Zeroizing::new(crate::random::<16>());
+        let checksum = <sha2::Sha256 as sha2::Digest>::digest(*entropy)[0] >> 4;
+        let bits = entropy.iter().flat_map(|byte| (0..8).rev().map(move |bit| byte >> bit & 1));
+        let bits: Zeroizing<Vec<u8>> =
+            Zeroizing::new(bits.chain((0..4).rev().map(|bit| checksum >> bit & 1)).collect());
+        let word = |bits: &[u8]| words[bits.iter().fold(0, |index, bit| index << 1 | usize::from(*bit))];
+        Zeroizing::new(bits.chunks(11).map(word).collect::<Vec<_>>().join(" "))
+    }
+
     pub fn from_phrase(phrase: &str) -> Option<Self> {
         check_phrase(phrase)?;
         let mut seed = [0; 64];
