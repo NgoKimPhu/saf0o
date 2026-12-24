@@ -7,6 +7,8 @@ use serde_json::Value;
 use tokio::sync::oneshot;
 
 use crate::{
+    message::{Message, TypedRequest},
+    operation::Operation,
     permission::Permission,
     provider::NewChain,
     rpc::{RpcError, RpcResult},
@@ -16,6 +18,9 @@ use crate::{
 pub enum Kind {
     Access(Permission),
     AddChain(NewChain),
+    Message(Message),
+    TypedData(TypedRequest),
+    Operation(Box<Operation>),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -98,6 +103,25 @@ impl Queue {
         let entry = entries.iter_mut().find(|entry| entry.request.id == id && !entry.approved)?;
         entry.approved = true;
         Some(entry.request.clone())
+    }
+
+    /// Gives an approved request back to the user after a failure they can fix. If the app left meanwhile, it
+    /// is dropped instead.
+    pub fn reopen(&self, id: &str) {
+        self.0.lock().unwrap().retain_mut(|entry| {
+            if entry.request.id != id {
+                return true;
+            }
+            entry.approved = false;
+            entry.waiters.iter().any(|waiter| !waiter.is_closed())
+        });
+    }
+
+    /// Changes requests the user has not approved yet.
+    pub fn modify(&self, mut change: impl FnMut(&mut Pending)) {
+        for entry in self.0.lock().unwrap().iter_mut().filter(|entry| !entry.approved) {
+            change(&mut entry.request);
+        }
     }
 
     pub fn finish(&self, id: &str, result: RpcResult) {

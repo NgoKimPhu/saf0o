@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::{
     api::{pairing::Credential, peer_auth::DesktopIdentity},
+    history::Record,
     now_ms,
     permission::Permission,
 };
@@ -125,6 +126,9 @@ pub struct Main {
     pub blocked_apps: BTreeMap<String, BTreeMap<String, Value>>,
     #[serde(default)]
     pub accounts: BTreeMap<String, Value>,
+    /// Transactions this wallet sent, by request id.
+    #[serde(default)]
+    pub history: BTreeMap<String, Record>,
     #[serde(flatten)]
     pub rest: Rest,
 }

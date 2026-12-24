@@ -1,14 +1,20 @@
 //! Wallet core: state, permissions, chains and the local companion API. No UI code.
 
+pub mod abi;
 pub mod api;
 pub mod chains;
+pub mod gas;
+pub mod history;
 pub mod keys;
+pub mod message;
+pub mod operation;
 pub mod origin;
 pub mod permission;
 pub mod provider;
 pub mod requests;
 pub mod rpc;
 pub mod signers;
+pub mod simulate;
 pub mod state;
 pub mod tx;
 pub mod typed_data;

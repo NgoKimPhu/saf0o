@@ -1,0 +1,327 @@
+//! Signature requests: plain messages and typed data, with what the user should know before signing.
+
+use std::sync::Arc;
+
+use alloy_primitives::{Address, B256, U256, eip191_hash_message, hex};
+use serde_json::Value;
+
+use crate::{
+    Wallet, abi,
+    gas::parse_quantity,
+    keys::Signature,
+    operation::short,
+    provider::Call,
+    requests::Kind,
+    rpc::{RpcError, RpcResult},
+    typed_data::{TypedData, Version},
+    wallet::Event,
+};
+
+const SIGN_IN: &str = " wants you to sign in with your Ethereum account:";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    pub bytes: Vec<u8>,
+    /// Readable text. `None` for a hash or other binary data.
+    pub text: Option<String>,
+    /// The method is part of the permission check when the user approves.
+    method: String,
+    pub warnings: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedRequest {
+    pub typed: TypedData,
+    method: String,
+    pub warnings: Vec<String>,
+}
+
+fn is_account(value: &Value, account: Address) -> bool {
+    value.as_str().is_some_and(|text| text.starts_with("0x") && text.parse() == Ok(account))
+}
+
+/// `personal_sign` is `[message, address]` and `eth_sign` is `[address, message]`. Apps mix up the first one.
+fn parse_message(method: &str, params: &Value, account: Address) -> RpcResult<Vec<u8>> {
+    let params =
+        params.as_array().ok_or_else(|| RpcError::invalid_params("message signing params must be an array"))?;
+    let message = match (method, params.as_slice()) {
+        ("eth_sign", [address, message]) if is_account(address, account) => message,
+        ("personal_sign", [message, address] | [message, address, _]) if is_account(address, account) => message,
+        ("personal_sign", [address, message] | [address, message, _]) if is_account(address, account) => message,
+        ("eth_sign", [_, _]) => return Err(RpcError::invalid_params("signing address must be the selected account")),
+        ("eth_sign", _) => return Err(RpcError::invalid_params("eth_sign requires [address, message]")),
+        (_, [_, _] | [_, _, _]) => {
+            return Err(RpcError::invalid_params("personal_sign signing address must be the selected account"));
+        }
+        _ => return Err(RpcError::invalid_params("personal_sign requires [message, address]")),
+    };
+    let text = message.as_str().ok_or_else(|| RpcError::invalid_params("message must be a string"))?;
+    if text.starts_with("0x") || text.starts_with("0X") {
+        return hex::decode(&text[2..])
+            .map_err(|_| RpcError::invalid_params("0x-prefixed message must contain complete hexadecimal bytes"));
+    }
+    Ok(text.as_bytes().to_vec())
+}
+
+/// Checks an EIP-4361 sign-in message against who really asks. A phishing site shows the text of another one.
+fn sign_in_warnings(text: &str, origin: &str, account: Address, chain: u64) -> Vec<String> {
+    let Some((domain, rest)) = text.split_once(SIGN_IN) else { return vec![] };
+    let mut warnings = Vec::new();
+    let domain = domain.rsplit_once("://").map_or(domain, |(_, domain)| domain);
+    let host = |url: &str| url::Url::parse(url).ok().map(|url| (url.host_str().map(str::to_owned), url.port()));
+    let origin = host(if origin.contains("://") { origin } else { "" });
+    if origin.is_none() || origin != host(&format!("https://{domain}")) {
+        warnings.push(format!("This signs you in to {domain}, but another app asks for it"));
+    }
+    let field = |name: &str| rest.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+    if rest.lines().nth(1).and_then(|line| line.trim().parse().ok()) != Some(account) {
+        warnings.push("The message names a different account".into());
+    }
+    match field("Chain ID:") {
+        Some(id) if id.parse() == Ok(chain) => {}
+        Some(id) => warnings.push(format!("The message is for network {id}, not for the current one")),
+        None => warnings.push("The sign-in message is incomplete".into()),
+    }
+    warnings
+}
+
+/// What a typed message lets someone do with the account's tokens.
+fn authority_warnings(typed: &TypedData, chain: u64) -> Vec<String> {
+    if typed.version == Version::V1 {
+        return vec!["This old signature format does not say which app or network it is for".into()];
+    }
+    let (domain, message) = (&typed.data["domain"], &typed.data["message"]);
+    let mut warnings = Vec::new();
+    let number = |value: &Value| {
+        parse_quantity(value).or_else(|| value.as_str()?.parse().ok()).or(value.as_u64().map(U256::from))
+    };
+    match domain.get("chainId").map(number) {
+        None => warnings.push("The signature is valid on every network".into()),
+        Some(id) if id == Some(U256::from(chain)) => {}
+        Some(_) => warnings.push("The signature is for a different network than the app uses".into()),
+    }
+    let address = |value: &Value| value.as_str().and_then(|text| text.parse::<Address>().ok()).map(short);
+    let named = |value: &Value| address(value).unwrap_or_else(|| "an unknown address".into());
+    let contract = named(&domain["verifyingContract"]);
+    let amount = |value: &Value| match number(value) {
+        Some(amount) if abi::is_unlimited(amount) => "an unlimited amount".to_owned(),
+        Some(amount) => format!("{amount} units"),
+        None => "an unknown amount".to_owned(),
+    };
+    let primary = typed.data["primaryType"].as_str().unwrap_or_default();
+    match primary {
+        "Permit" if !message["spender"].is_null() => {
+            let amount =
+                if message["allowed"] == true { "an unlimited amount".into() } else { amount(&message["value"]) };
+            warnings.push(format!("{} may take {amount} of the token {contract}", named(&message["spender"])));
+        }
+        "TransferWithAuthorization" | "ReceiveWithAuthorization" => warnings.push(format!(
+            "This sends {} of the token {contract} to {}",
+            amount(&message["value"]),
+            named(&message["to"])
+        )),
+        _ if primary.starts_with("Permit") => {
+            // Permit2: one permission or a list, under one of two names.
+            let list = [&message["details"], &message["permitted"]].into_iter().find(|value| !value.is_null());
+            let items = match list {
+                Some(Value::Array(items)) => items.iter().collect(),
+                Some(item) => vec![item],
+                None => vec![],
+            };
+            let spender = named(&message["spender"]);
+            for item in &items {
+                warnings.push(format!(
+                    "{spender} may take {} of the token {}",
+                    amount(&item["amount"]),
+                    named(&item["token"])
+                ));
+            }
+            if !items.is_empty() && address(&domain["verifyingContract"]) != Some(short(abi::PERMIT2)) {
+                warnings.push("This looks like Permit2 but is for another contract".into());
+            }
+        }
+        _ => {}
+    }
+    warnings
+}
+
+/// `[address, data]`, or swapped when only the second one is an address.
+fn parse_typed(method: &str, params: &Value, account: Address) -> RpcResult<TypedData> {
+    let invalid = RpcError::invalid_params;
+    let params = params.as_array().ok_or_else(|| invalid("expected an array"))?;
+    let is_address = |value: Option<&Value>| {
+        value.and_then(Value::as_str).is_some_and(|text| text.starts_with("0x") && text.parse::<Address>().is_ok())
+    };
+    let (address, data) = match (params.first(), params.get(1)) {
+        (first, second) if is_address(second) && !is_address(first) => (second, first),
+        pair => pair,
+    };
+    if !is_address(address) {
+        return Err(invalid("invalid signing address"));
+    }
+    if !address.is_some_and(|address| is_account(address, account)) {
+        return Err(RpcError::new(-32603, "Sign request is not from currently selected account"));
+    }
+    let data = match data.ok_or_else(|| invalid("missing typed data"))? {
+        Value::String(text) => serde_json::from_str(text).map_err(|_| invalid("malformed typed data JSON"))?,
+        data => data.clone(),
+    };
+    let version = match method.rsplit('_').next() {
+        Some("v3") => Some(Version::V3),
+        Some("v4") => Some(Version::V4),
+        _ => Some(Version::V1),
+    };
+    // The plain method name means V1 only for V1 data. Apps also use it for the newer formats.
+    let version = if method == "eth_signTypedData" { None } else { version };
+    let typed = TypedData::parse(data, version)?;
+    // A permit for another owner is useless, so an app that asks for one is broken or lies.
+    let message = &typed.data["message"];
+    let owner = match typed.data["primaryType"].as_str() {
+        Some("Permit") => &message["owner"],
+        Some("TransferWithAuthorization" | "ReceiveWithAuthorization") => &message["from"],
+        _ => &Value::Null,
+    };
+    if !owner.is_null() && !is_account(owner, account) {
+        return Err(invalid("permit owner does not match signing address"));
+    }
+    Ok(typed)
+}
+
+impl Wallet {
+    pub(crate) async fn sign_message(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
+        let account = self.signing_account()?;
+        let method = call.request.method.clone();
+        let bytes = parse_message(&method, &call.request.params, account)?;
+        // 32 bytes are almost always a hash, even when they happen to be readable.
+        let text = String::from_utf8(bytes.clone()).ok().filter(|_| bytes.len() != 32);
+        let origin = self.read(|main| main.origins.get(call.origin_id).map(|origin| origin.name.clone()));
+        let mut warnings = match &text {
+            Some(text) => sign_in_warnings(text, &origin.unwrap_or_default(), account, call.chain),
+            None => vec!["This is not readable text. Sign it only if you know what it is".into()],
+        };
+        if method == "eth_sign" {
+            warnings.push("The app uses an old method that other wallets block".into());
+        }
+        self.ask(call, Kind::Message(Message { bytes, text, method, warnings })).await
+    }
+
+    pub(crate) async fn sign_typed_data(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
+        let method = call.request.method.clone();
+        let typed = parse_typed(&method, &call.request.params, self.signing_account()?)?;
+        let warnings = authority_warnings(&typed, call.chain);
+        self.ask(call, Kind::TypedData(TypedRequest { typed, method, warnings })).await
+    }
+
+    async fn ask(self: &Arc<Self>, call: &Call<'_>, kind: Kind) -> RpcResult {
+        let waiter = self.requests.push(self.pending(call.origin_id, call.chain, kind));
+        self.emit(Event::Request);
+        waiter.wait().await
+    }
+
+    /// Signs a message or typed data the user accepted. After an error they can fix, it stays open.
+    pub fn approve_signature(&self, id: &str, confirmed: bool) -> RpcResult<()> {
+        let gone = || RpcError::new(-32603, "This request is no longer available");
+        let request = self.requests.approve(id).ok_or_else(gone)?;
+        let signature = (|| {
+            let (digest, method, warnings): (B256, _, _) = match &request.kind {
+                Kind::Message(message) => (eip191_hash_message(&message.bytes), &message.method, &message.warnings),
+                Kind::TypedData(request) => (request.typed.digest, &request.method, &request.warnings),
+                _ => return Err(RpcError::new(-32603, "This request is not a signature")),
+            };
+            if !warnings.is_empty() && !confirmed {
+                return Err(RpcError::new(-32603, "Confirm the warnings first"));
+            }
+            if !self.request_allowed(&request, method, request.chain) {
+                return Err(RpcError::new(4100, "The app no longer has access to this account"));
+            }
+            let account: Address = request.account.parse().map_err(|_| gone())?;
+            let signature = self.signers.with_key(account, |key| key.sign(digest))?;
+            if signature.recover(digest) != Some(account) {
+                return Err(RpcError::new(-32603, "The signature check failed"));
+            }
+            Ok(signature.to_hex())
+        })();
+        match signature {
+            Ok(signature) => {
+                self.requests.finish(id, Ok(signature.into()));
+                self.emit(Event::Changed);
+                Ok(())
+            }
+            Err(error) => {
+                self.requests.reopen(id);
+                Err(error)
+            }
+        }
+    }
+}
+
+/// `personal_ecRecover`: the account that signed a message.
+pub(crate) fn recover(params: &Value) -> RpcResult {
+    let bytes = |index: usize| params[index].as_str().and_then(|text| hex::decode(text.strip_prefix("0x")?).ok());
+    let (Some(message), Some(signature)) = (bytes(0), bytes(1)) else {
+        return Err(RpcError::new(-32602, "Invalid personal_ecRecover params"));
+    };
+    let signature = Signature::parse(&signature).and_then(|signature| signature.recover(eip191_hash_message(message)));
+    let signer = signature.ok_or_else(|| RpcError::new(-32603, "The signature is invalid"))?;
+    Ok(format!("{signer:?}").to_lowercase().into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    const ACCOUNT: Address = Address::repeat_byte(0xaa);
+
+    #[test]
+    fn both_parameter_orders_sign_the_same_message() {
+        let account = json!(ACCOUNT);
+        let parse = |method, params| parse_message(method, &params, ACCOUNT).map_err(|error| error.code);
+        assert_eq!(parse("personal_sign", json!(["0x6869", account])), Ok(b"hi".to_vec()));
+        assert_eq!(parse("personal_sign", json!([account, "hi", "ignored"])), Ok(b"hi".to_vec()));
+        assert_eq!(parse("eth_sign", json!([account, "hi"])), Ok(b"hi".to_vec()));
+        assert!(parse("eth_sign", json!(["hi", account])).is_err());
+        assert!(parse("personal_sign", json!(["hi", Address::ZERO])).is_err());
+        assert!(parse("personal_sign", json!(["0x123", account])).is_err());
+    }
+
+    #[test]
+    fn sign_in_for_another_site_is_flagged() {
+        let text = format!("app.example{SIGN_IN}\n{ACCOUNT}\n\nURI: https://app.example\nChain ID: 1\nNonce: 1");
+        assert!(sign_in_warnings(&text, "https://app.example", ACCOUNT, 1).is_empty());
+        assert_eq!(sign_in_warnings(&text, "https://evil.example", ACCOUNT, 1).len(), 1);
+        assert_eq!(sign_in_warnings(&text, "https://app.example:8443", ACCOUNT, 1).len(), 1);
+        assert_eq!(sign_in_warnings(&text, "https://app.example", Address::ZERO, 10).len(), 2);
+        assert!(sign_in_warnings("hello", "https://app.example", ACCOUNT, 1).is_empty());
+    }
+
+    #[test]
+    fn typed_permissions_are_spelled_out() {
+        let field = |name: &str, kind: &str| json!({ "name": name, "type": kind });
+        let permit = |owner: Address, value: &str| {
+            json!({
+                "types": {
+                    "EIP712Domain": [field("chainId", "uint256"), field("verifyingContract", "address")],
+                    "Permit": [field("owner", "address"), field("spender", "address"), field("value", "uint256")],
+                },
+                "primaryType": "Permit",
+                "domain": { "chainId": 1, "verifyingContract": Address::repeat_byte(1) },
+                "message": { "owner": owner, "spender": Address::repeat_byte(2), "value": value },
+            })
+        };
+        let parse = |data: Value| parse_typed("eth_signTypedData_v4", &json!([ACCOUNT, data.to_string()]), ACCOUNT);
+        let typed = parse(permit(ACCOUNT, &U256::MAX.to_string())).unwrap();
+        let warnings = authority_warnings(&typed, 1);
+        assert!(warnings[0].contains("unlimited"), "{warnings:?}");
+        assert_eq!(authority_warnings(&typed, 10).len(), 2);
+        assert!(parse(permit(Address::ZERO, "1")).is_err());
+    }
+
+    #[test]
+    fn recovery_finds_the_signer() {
+        let key = crate::keys::Key::new([7; 32]).unwrap();
+        let signature = key.sign_message(b"hi").to_hex();
+        assert_eq!(recover(&json!(["0x6869", signature])).unwrap(), format!("{:?}", key.address()).to_lowercase());
+        assert!(recover(&json!(["0x6869", "0x00"])).is_err());
+    }
+}

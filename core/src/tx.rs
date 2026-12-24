@@ -2,6 +2,7 @@
 
 use alloy_primitives::{Address, B256, Bytes, U256, address, keccak256};
 use alloy_rlp::{Encodable, Header};
+use serde::{Deserialize, Serialize};
 
 use crate::keys::{Key, Signature};
 
@@ -14,7 +15,8 @@ pub const AMBIRE_CODE_HASH: B256 =
 const DELEGATION_GAS: u64 = 46_000;
 const MAX_DELEGATION_DATA: usize = 128 * 1024;
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct AccessListItem {
     pub address: Address,
     pub storage_keys: Vec<B256>,
@@ -165,6 +167,12 @@ impl Transaction {
             list.add_list(&access_list(items));
         }
         (list, kind)
+    }
+
+    /// Bytes without a signature, for fee estimates.
+    pub fn unsigned(&self) -> Vec<u8> {
+        let (fields, kind) = self.fields();
+        fields.finish(if kind == 0 { &[] } else { std::slice::from_ref(&kind) })
     }
 
     pub fn sign(&self, key: &Key) -> Result<Signed, &'static str> {

@@ -14,10 +14,16 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - Scan every new crate first (OSV, release at least 14 days old). Never sign with `k256` or `p256` 0.13: their
   `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
 
+- The app does not build on a Linux host without fontconfig headers. Check it with `--target x86_64-pc-windows-gnu`.
+- `history` is this app's own record of sent transactions. The Electron app's activity lists stay untouched beside it.
+
 ## Differences from the Electron app, on purpose
+- A transaction is written to disk before it is sent. If that fails, nothing is sent.
+- Malformed quantities, odd-length data and typed data with out-of-range values are refused, not repaired.
 - A socket without a companion identity or a real web origin is refused in the HTTP upgrade (401), not after the first message.
 - Endpoints are retried from the first one after all of them failed.
 
 ## Not ported
+- Ledger and Trezor signing.
 - The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`).
 - Lattice and embedded dapp windows (owner's decision).

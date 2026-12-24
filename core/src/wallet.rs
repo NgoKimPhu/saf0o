@@ -1,7 +1,7 @@
 //! The one shared object: state, open requests, chain connections and the events the rest listens to.
 
 use std::{
-    collections::HashSet,
+    collections::{HashMap, HashSet},
     io,
     path::Path,
     sync::{
@@ -11,6 +11,7 @@ use std::{
     time::Duration,
 };
 
+use alloy_primitives::Address;
 use serde_json::Value;
 use tokio::sync::broadcast;
 
@@ -18,11 +19,13 @@ use crate::{
     api::pairing::Pairing,
     chains::Chains,
     now_ms,
+    operation::Token,
     origin::Invoker,
     permission::Permission,
     provider,
-    requests::{Kind, Queue, done},
+    requests::{Kind, Pending, Queue, done},
     rpc::RpcError,
+    signers::Signers,
     state::{Main, Origin, OriginChain, Session, Store},
 };
 
@@ -50,6 +53,10 @@ pub enum Event {
     Block {
         chain: u64,
     },
+    /// An app or the wallet itself asks the user something.
+    Request,
+    /// A sent transaction reached its end. Holds the record id.
+    Finished(String),
     /// The companion asked to show or hide the wallet.
     Summon,
 }
@@ -62,6 +69,10 @@ pub struct Wallet {
     pub(crate) pairing: Pairing,
     pub requests: Arc<Queue>,
     pub chains: Chains,
+    pub signers: Signers,
+    /// Held while a transaction is signed and sent.
+    pub(crate) sending: tokio::sync::Mutex<()>,
+    pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
     events: broadcast::Sender<Event>,
 }
 
@@ -82,12 +93,16 @@ impl Wallet {
             pairing: Pairing::default(),
             requests: Arc::default(),
             chains: Chains::default(),
+            signers: Signers::open(directory)?,
+            sending: tokio::sync::Mutex::default(),
+            tokens: Mutex::default(),
             events: broadcast::channel(1024).0,
         });
         // The identity must be on disk before a companion pins it.
         wallet.save()?;
         wallet.sync_chains();
         tokio::spawn(housekeeping(Arc::downgrade(&wallet)));
+        tokio::spawn(crate::history::follow_blocks(Arc::downgrade(&wallet), wallet.events()));
         Ok(wallet)
     }
 
@@ -173,12 +188,21 @@ impl Wallet {
 
     /// Whether the origin may call `method` for the selected account right now.
     pub fn allows(&self, origin_id: &str, method: &str, chain: Option<u64>) -> bool {
+        self.read(Main::current_account).is_some_and(|account| self.allows_for(&account, origin_id, method, chain))
+    }
+
+    /// Whether a request may still be answered: it is the wallet's own, or its app kept the permission.
+    pub(crate) fn request_allowed(&self, request: &Pending, method: &str, chain: u64) -> bool {
+        request.origin_id == Invoker::Internal.origin_id("saf0o-internal")
+            || self.allows_for(&request.account, &request.origin_id, method, Some(chain))
+    }
+
+    fn allows_for(&self, account: &str, origin_id: &str, method: &str, chain: Option<u64>) -> bool {
         self.read(|main| {
-            let Some(account) = main.current_account() else { return false };
             main.origins.contains_key(origin_id)
                 && main
-                    .permission(&account, origin_id)
-                    .is_some_and(|grant| grant.covers(&account, origin_id, method, chain, now_ms()))
+                    .permission(account, origin_id)
+                    .is_some_and(|grant| grant.covers(account, origin_id, method, chain, now_ms()))
         })
     }
 
@@ -205,6 +229,13 @@ impl Wallet {
             main.permissions.entry(account.to_lowercase()).or_default().insert(origin_id.clone(), permission)
         });
         self.emit(Event::Accounts(Some(HashSet::from([origin_id]))));
+    }
+
+    /// Declines any request.
+    pub fn decline(&self, request_id: &str) {
+        self.requests
+            .reject_unapproved(&RpcError::new(4001, "User rejected the request"), |request| request.id == request_id);
+        self.emit(Event::Changed);
     }
 
     pub fn revoke_access(&self, account: &str, origin_id: &str) {

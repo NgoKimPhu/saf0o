@@ -223,6 +223,10 @@ impl Signers {
         Ok(())
     }
 
+    pub fn contains(&self, address: Address) -> bool {
+        self.list.lock().unwrap().iter().any(|signer| signer.stored.index_of(address).is_some())
+    }
+
     /// Runs `sign` with the key of an address. Several signers may hold the same address; an unlocked one wins.
     pub fn with_key<T>(&self, address: Address, sign: impl FnOnce(&Key) -> T) -> Result<T, RpcError> {
         let list = self.list.lock().unwrap();

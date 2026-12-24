@@ -2,16 +2,19 @@
 
 use std::sync::Arc;
 
+use alloy_primitives::Address;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    Wallet, chains, now_ms,
+    Wallet, chains, message, now_ms,
+    operation::Atomic,
     permission::{self, Permission},
     requests::{Kind, Pending, done},
     rpc::{Request, RpcError, RpcResult, parse_chain_id, quantity},
     state::{Chain, Endpoint, Main},
+    wallet::Event,
 };
 
 /// A request together with the origin the transport authenticated.
@@ -115,11 +118,76 @@ impl Wallet {
             }
             "web3_clientVersion" => Ok(json!(concat!("Saf0o/v", env!("CARGO_PKG_VERSION")))),
             "wallet_getEthereumChains" => Ok(self.active_chains()),
+            "eth_sendTransaction" => self.send_transaction(&call).await,
+            "wallet_sendCalls" => self.send_calls(&call).await,
+            "wallet_getCallsStatus" => self.calls_status(origin_id, &request.params),
+            "wallet_showCallsStatus" => {
+                self.calls_status(origin_id, &request.params)?;
+                self.emit(Event::Summon);
+                done()
+            }
+            "wallet_getCapabilities" => self.capabilities(&call).await,
+            "personal_sign" | "eth_sign" => self.sign_message(&call).await,
+            "eth_signTypedData" | "eth_signTypedData_v1" | "eth_signTypedData_v3" | "eth_signTypedData_v4" => {
+                self.sign_typed_data(&call).await
+            }
+            "personal_ecRecover" => message::recover(&request.params),
             "net_version" => Ok(json!(chain.to_string())),
             "eth_chainId" => Ok(json!(quantity(chain))),
             _ if is_forwardable(request)? => self.forward(chain, request).await,
             _ => Err(RpcError::new(4200, format!("Saf0o does not support {method}"))),
         }
+    }
+
+    /// A request of the selected account, or of the operation's own account.
+    pub(crate) fn pending(&self, origin_id: &str, chain: u64, kind: Kind) -> Pending {
+        let account = match &kind {
+            Kind::Operation(operation) => Some(format!("{:?}", operation.account).to_lowercase()),
+            _ => self.read(Main::current_account),
+        };
+        let origin = self.read(|main| main.origins.get(origin_id).map(|origin| origin.name.clone()));
+        Pending {
+            id: uuid::Uuid::new_v4().to_string(),
+            account: account.unwrap_or_default(),
+            origin_id: origin_id.into(),
+            origin: origin.unwrap_or_else(|| "Saf0o".into()),
+            chain,
+            kind,
+        }
+    }
+
+    /// `wallet_getCapabilities`: on which networks a batch can run as one.
+    async fn capabilities(&self, call: &Call<'_>) -> RpcResult {
+        let params = call.request.params.as_array().filter(|params| (1..=2).contains(&params.len()));
+        let invalid = || RpcError::invalid_params("wallet_getCapabilities requires [address, chainIds?]");
+        let params = params.ok_or_else(invalid)?;
+        let address: Address = params[0].as_str().and_then(|text| text.parse().ok()).ok_or_else(invalid)?;
+        let account = self.visible_accounts(call.origin_id, "wallet_getCapabilities");
+        if account.first().and_then(|account| account.parse().ok()) != Some(address) {
+            return Err(RpcError::new(4100, "Account is not authorized for wallet-call capabilities"));
+        }
+        let mut chains = match params.get(1).filter(|list| !list.is_null()) {
+            None => self.read(|main| main.enabled_chains().iter().map(|chain| chain.id).collect()),
+            Some(list) => {
+                let list = list.as_array().filter(|list| list.len() <= 64).ok_or_else(invalid)?;
+                list.iter().map(parse_chain_id).collect::<RpcResult<Vec<_>>>()?
+            }
+        };
+        chains.sort_unstable();
+        chains.dedup();
+        chains.retain(|chain| {
+            self.chains.is_connected(*chain) && self.allows(call.origin_id, "wallet_getCapabilities", Some(*chain))
+        });
+        let describe = async |chain: u64| {
+            let status = match self.atomic_status(chain, address).await {
+                Atomic::Supported => "supported",
+                Atomic::Ready => "ready",
+                Atomic::Unsupported => "unsupported",
+            };
+            (quantity(chain), json!({ "atomic": { "status": status } }))
+        };
+        let described = futures_util::future::join_all(chains.into_iter().map(describe)).await;
+        Ok(Value::Object(described.into_iter().collect()))
     }
 
     async fn forward(&self, chain: u64, request: &Request) -> RpcResult {
@@ -207,7 +275,7 @@ impl Wallet {
         }
         let account = request.account.clone();
         let waiter = self.requests.push(request);
-        self.emit(crate::wallet::Event::Changed);
+        self.emit(Event::Request);
         waiter.wait().await?;
         // The answer is about the account that was selected when the app asked.
         if self.read(Main::current_account) != Some(account) {
@@ -248,7 +316,7 @@ impl Wallet {
         let request =
             request.ok_or_else(|| RpcError::new(4100, "No account selected to approve the add-chain request"))?;
         let waiter = self.requests.push(request);
-        self.emit(crate::wallet::Event::Changed);
+        self.emit(Event::Request);
         waiter.wait().await
     }
 
@@ -258,7 +326,7 @@ impl Wallet {
         let Kind::AddChain(chain) = request.kind else { return Err("The request is not about a network") };
         if !allow {
             self.requests.finish(request_id, Err(RpcError::new(4001, "User declined transaction")));
-            self.emit(crate::wallet::Event::Changed);
+            self.emit(Event::Request);
             return Ok(());
         }
         let url = chains::verify_rpc(&chain.rpc_urls, chain.id).await?;
@@ -268,7 +336,7 @@ impl Wallet {
         self.add_network(&chain, &url);
         self.switch_origin_chain(&request.origin_id, chain.id);
         self.requests.finish(request_id, done());
-        self.emit(crate::wallet::Event::Changed);
+        self.emit(Event::Request);
         Ok(())
     }
 

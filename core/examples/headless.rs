@@ -36,6 +36,50 @@ async fn main() -> std::io::Result<()> {
                     wallet.select_account(address);
                     json!(true)
                 }
+                ["import-key", key, password] => {
+                    let secret = saf0o_core::keys::Secret::from_private_key(key).expect("private key");
+                    let signer = wallet.signers.add(secret, password).expect("new signer");
+                    let address = signer.addresses[0].clone();
+                    let account =
+                        json!({ "id": address, "address": address, "lastSignerType": "ring", "active": false });
+                    wallet.add_account(&address, account);
+                    wallet.select_account(&address);
+                    json!(address)
+                }
+                ["lock"] => {
+                    wallet.signers.lock(None);
+                    json!(true)
+                }
+                ["unlock", password] => {
+                    json!(
+                        wallet.signers.list().iter().all(|signer| wallet.signers.unlock(&signer.id, password).is_ok())
+                    )
+                }
+                ["review"] => json!(first().map(|request| match request.kind {
+                    Kind::Operation(operation) => json!({ "operation": operation, "problem": operation.problem() }),
+                    Kind::Message(message) => json!({ "text": message.text, "warnings": message.warnings }),
+                    Kind::TypedData(request) => json!({ "warnings": request.warnings }),
+                    _ => json!("other"),
+                })),
+                ["approve", confirmed] => json!(
+                    match first() {
+                        Some(request) if matches!(request.kind, Kind::Operation(_)) => {
+                            runtime.block_on(wallet.approve_operation(&request.id, confirmed == "confirmed"))
+                        }
+                        Some(request) => wallet.approve_signature(&request.id, confirmed == "confirmed"),
+                        None => Ok(()),
+                    }
+                    .map_err(|error| error.message)
+                    .err()
+                ),
+                ["decline"] => {
+                    first().inspect(|request| wallet.decline(&request.id));
+                    json!(true)
+                }
+                ["history"] => json!(wallet.read(|main| main.history.values().cloned().collect::<Vec<_>>())),
+                ["replace", id, kind] => {
+                    json!(runtime.block_on(wallet.replace(id, kind == "cancel")).map_err(|error| error.message).err())
+                }
                 ["requests"] => json!(wallet.requests.list().iter().map(|r| r.origin.clone()).collect::<Vec<_>>()),
                 ["answer", answer] => match first() {
                     Some(request) if matches!(request.kind, Kind::Access(_)) => {
