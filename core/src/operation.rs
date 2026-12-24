@@ -13,6 +13,7 @@ use crate::{
     abi::{self, Action},
     ambire,
     gas::{self, Fees, parse_quantity, replacement_fee},
+    guard,
     history::{Record, Sent, State},
     keys::code_hash,
     now_ms, provider,
@@ -530,6 +531,7 @@ impl Wallet {
             return Err(RpcError::new(4100, "Origin is not authorized"));
         }
         let pending = self.pending(call.origin_id, operation.chain, Kind::Operation(Box::new(operation)));
+        self.read(|main| guard::check(main, &pending))?;
         self.look_into(&pending);
         let waiter = self.requests.push(pending);
         self.emit(Event::Request);
@@ -539,6 +541,10 @@ impl Wallet {
     /// Queues an operation the user started in the wallet. Returns its request id.
     pub async fn propose(self: &Arc<Self>, mut operation: Operation) -> RpcResult<String> {
         self.prepare(&mut operation, &Wishes::default()).await?;
+        self.propose_prepared(operation)
+    }
+
+    fn propose_prepared(self: &Arc<Self>, operation: Operation) -> RpcResult<String> {
         let origin = crate::origin::Invoker::Internal.origin_id("saf0o-internal");
         let pending = self.pending(&origin, operation.chain, Kind::Operation(Box::new(operation)));
         let id = pending.id.clone();
@@ -547,6 +553,55 @@ impl Wallet {
         tokio::spawn(waiter.wait());
         self.emit(Event::Request);
         Ok(id)
+    }
+
+    /// Sends the whole balance of several tokens, and at the end what is left of the coin after the fee.
+    /// Returns the request id.
+    pub async fn sweep(
+        self: &Arc<Self>,
+        chain: u64,
+        to: (Address, Option<String>),
+        tokens: &[Address],
+        coin: bool,
+    ) -> RpcResult<String> {
+        let account = self.signing_account()?;
+        let (to, name) = to;
+        if to.is_zero() || to == account || tokens.contains(&to) {
+            return Err(internal("Choose another address to send to"));
+        }
+        let count = tokens.len() + usize::from(coin);
+        if !(1..=16).contains(&count) {
+            return Err(internal("Choose between 1 and 16 assets"));
+        }
+        let calls: Vec<_> = tokens.iter().map(|token| (*token, crate::assets::balance_of(account))).collect();
+        let balances = self.numbers(chain, &calls, "latest").await?;
+        let mut sends = Vec::with_capacity(count);
+        for (token, balance) in tokens.iter().zip(balances) {
+            let balance = balance.filter(|balance| !balance.is_zero());
+            let balance = balance.ok_or_else(|| internal(format!("Nothing to send of {}", short(*token))))?;
+            sends.push(crate::assets::transfer(Some(*token), to, balance));
+        }
+        if coin {
+            sends.push(crate::assets::transfer(None, to, U256::ZERO));
+        }
+        let mut operation = Operation::new(chain, account, sends);
+        operation.names.extend(name.map(|name| (to, name)));
+        if count > 1 && self.atomic_status(chain, account).await == Atomic::Supported {
+            operation.mode = Mode::Delegated;
+        }
+        self.prepare(&mut operation, &Wishes::default()).await?;
+        if coin {
+            // A new price would change what is left for the coin.
+            operation.fees_fixed = true;
+            let balance = operation.balance.ok_or_else(|| internal("The balance is unknown"))?;
+            // The data fee can grow until the user signs.
+            let fee = operation.max_fee().saturating_add(operation.data_fee);
+            let left = balance.checked_sub(fee).filter(|left| !left.is_zero());
+            let left = left.ok_or_else(|| internal("The balance does not cover the network fee"))?;
+            operation.calls.last_mut().expect("the coin is last").value = left;
+            self.prepare(&mut operation, &Wishes::default()).await?;
+        }
+        self.propose_prepared(operation)
     }
 
     /// Prepares a transaction with the nonce of a pending one: the same with a higher fee, or an empty one.
@@ -921,7 +976,8 @@ impl Wallet {
         operation: &Operation,
         confirmed: bool,
     ) -> RpcResult<Vec<(u64, Signed)>> {
-        if !operation.warnings.is_empty() && !confirmed {
+        let limits = self.read(|main| guard::check(main, request))?;
+        if !(operation.warnings.is_empty() && limits.is_empty()) && !confirmed {
             return Err(internal("Confirm the warnings first"));
         }
         let method = if operation.batch.is_some() { "wallet_sendCalls" } else { "eth_sendTransaction" };

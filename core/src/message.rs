@@ -8,6 +8,7 @@ use serde_json::Value;
 use crate::{
     Wallet, abi,
     gas::parse_quantity,
+    guard,
     keys::Signature,
     operation::short,
     provider::Call,
@@ -40,8 +41,7 @@ impl TypedRequest {
     /// Who gets a permission or tokens, and then the token contracts. Empty when the data is for another network.
     pub(crate) fn parties(&self, chain: u64) -> Vec<Address> {
         let (domain, message) = (&self.typed.data["domain"], &self.typed.data["message"]);
-        let id = &domain["chainId"];
-        let id = parse_quantity(id).or_else(|| id.as_str()?.parse().ok()).or(id.as_u64().map(U256::from));
+        let id = number(&domain["chainId"]);
         let kind = self.typed.data["primaryType"].as_str().unwrap_or_default();
         if id != Some(U256::from(chain)) || !(kind.starts_with("Permit") || kind.ends_with("WithAuthorization")) {
             return vec![];
@@ -57,6 +57,16 @@ impl TypedRequest {
         let address = |value: &Value| value.as_str().and_then(|text| text.parse().ok());
         found.into_iter().filter_map(address).filter(|address| *address != abi::PERMIT2).collect()
     }
+
+    #[cfg(test)]
+    pub(crate) fn for_test(typed: TypedData) -> Self {
+        Self { typed, method: String::new(), warnings: vec![] }
+    }
+}
+
+/// An amount in typed data: hex, decimal text or a number.
+pub(crate) fn number(value: &Value) -> Option<U256> {
+    parse_quantity(value).or_else(|| value.as_str()?.parse().ok()).or(value.as_u64().map(U256::from))
 }
 
 fn is_account(value: &Value, account: Address) -> bool {
@@ -115,9 +125,6 @@ fn authority_warnings(typed: &TypedData, chain: u64) -> Vec<String> {
     }
     let (domain, message) = (&typed.data["domain"], &typed.data["message"]);
     let mut warnings = Vec::new();
-    let number = |value: &Value| {
-        parse_quantity(value).or_else(|| value.as_str()?.parse().ok()).or(value.as_u64().map(U256::from))
-    };
     match domain.get("chainId").map(number) {
         None => warnings.push("The signature is valid on every network".into()),
         Some(id) if id == Some(U256::from(chain)) => {}
@@ -237,6 +244,7 @@ impl Wallet {
 
     async fn ask(self: &Arc<Self>, call: &Call<'_>, kind: Kind) -> RpcResult {
         let pending = self.pending(call.origin_id, call.chain, kind);
+        self.read(|main| guard::check(main, &pending))?;
         self.look_into(&pending);
         let waiter = self.requests.push(pending);
         self.emit(Event::Request);
@@ -253,7 +261,8 @@ impl Wallet {
                 Kind::TypedData(request) => (request.typed.digest, &request.method, &request.warnings),
                 _ => return Err(RpcError::new(-32603, "This request is not a signature")),
             };
-            if !warnings.is_empty() && !confirmed {
+            let limits = self.read(|main| guard::check(main, &request))?;
+            if !(warnings.is_empty() && limits.is_empty()) && !confirmed {
                 return Err(RpcError::new(-32603, "Confirm the warnings first"));
             }
             if !self.request_allowed(&request, method, request.chain) {

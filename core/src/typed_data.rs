@@ -36,16 +36,51 @@ struct Field<'a> {
 
 impl TypedData {
     /// `version` is `None` for methods that do not name one.
-    pub fn parse(data: Value, version: Option<Version>) -> Result<Self, RpcError> {
+    pub fn parse(mut data: Value, version: Option<Version>) -> Result<Self, RpcError> {
         let version = version.unwrap_or_else(|| guess_version(&data));
         let digest = match version {
             Version::V1 => legacy_digest(&data),
             _ => digest(&data, version),
         };
-        match digest {
-            Ok(digest) => Ok(Self { version, data, digest }),
-            Err(message) => Err(RpcError::invalid_params(message)),
+        let digest = digest.map_err(RpcError::invalid_params)?;
+        if version != Version::V1 {
+            let (types, primary) = (data["types"].take(), data["primaryType"].as_str().unwrap_or_default().to_owned());
+            if let Some(types) = types.as_object() {
+                keep_signed(types, "EIP712Domain", &mut data["domain"]);
+                keep_signed(types, &primary, &mut data["message"]);
+            }
+            data["types"] = types;
         }
+        Ok(Self { version, data, digest })
+    }
+
+    /// The type as the signature names it. Empty for V1.
+    pub fn type_text(&self) -> String {
+        match (self.data["types"].as_object(), self.data["primaryType"].as_str()) {
+            (Some(types), Some(primary)) => encode_type(types, primary),
+            _ => String::new(),
+        }
+    }
+}
+
+/// Removes the fields that no type names. The signature does not cover them, so an app could use them to show
+/// the user something else than what they sign.
+fn keep_signed(types: &Object, kind: &str, value: &mut Value) {
+    match value {
+        Value::Array(items) => {
+            let element = array_element(kind).map_or(kind, |(element, _)| element);
+            items.iter_mut().for_each(|item| keep_signed(types, element, item));
+        }
+        Value::Object(object) => {
+            let fields = fields(types, kind);
+            object.retain(|name, _| fields.iter().any(|field| field.name == name));
+            for field in fields {
+                if let Some(value) = object.get_mut(field.name) {
+                    keep_signed(types, field.kind, value);
+                }
+            }
+        }
+        _ => {}
     }
 }
 
@@ -396,6 +431,26 @@ mod tests {
             Some("V3") => Version::V3,
             _ => Version::V4,
         }
+    }
+
+    #[test]
+    fn fields_outside_the_signature_are_not_shown() {
+        let field = |name: &str, kind: &str| serde_json::json!({ "name": name, "type": kind });
+        let mut data = serde_json::json!({
+            "types": {
+                "EIP712Domain": [field("name", "string")],
+                "Order": [field("items", "Item[]")],
+                "Item": [field("amount", "uint256")],
+            },
+            "primaryType": "Order",
+            "domain": { "name": "Shop" },
+            "message": { "items": [{ "amount": 5 }] },
+        });
+        let clean = TypedData::parse(data.clone(), None).unwrap();
+        data["domain"]["chainId"] = 1.into();
+        data["message"]["details"] = "harmless".into();
+        data["message"]["items"][0]["price"] = 0.into();
+        assert_eq!(TypedData::parse(data, None).unwrap(), clean);
     }
 
     #[test]

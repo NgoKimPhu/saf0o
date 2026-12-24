@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem } from "pages.slint";
 export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -100,6 +100,20 @@ export component App inherits Window {
     callback link(string);
     callback replace(string, bool);
     callback revoke(string);
+    in-out property <AppItem> chosen-app;
+    in-out property <int> app-network;
+    in-out property <int> limits-network;
+    in-out property <Limits> limits;
+    in-out property <int> sweep-network;
+    in-out property <[SweepItem]> sweep-items;
+    callback open-app(AppItem);
+    callback switch-app-network(int);
+    callback load-limits(int);
+    callback save-limits(int, Limits);
+    callback clear-limits(int);
+    callback block-app(string);
+    callback load-sweep(int);
+    callback submit-sweep(int, string);
     callback unblock(string);
     callback unpair(string);
     callback pair(bool);
@@ -157,7 +171,7 @@ export component App inherits Window {
             generate-key => { root.generate-key(); } choose-keystore => { root.choose-keystore(); } import-keystore(f, o, w, n) => { root.import-keystore(f, o, w, n); }
         }
         if page == Page.send: SendPage {
-            width: 100%; height: 100%; assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.message; busy: root.busy;
+            width: 100%; height: 100%; several => { root.load-sweep(root.sweep-network); root.navigate(Page.sweep); } assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } pick(key) => { root.send(key); } max => { root.send-max(); } submit(to, amount) => { root.submit-send(to, amount); }
         }
         if page == Page.review: ReviewPage {
@@ -179,7 +193,18 @@ export component App inherits Window {
         }
         if page == Page.apps: AppsPage {
             width: 100%; height: 100%; apps: root.apps; companions: root.companions;
-            go(page) => { root.navigate(page); } revoke(id) => { root.revoke(id); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
+            go(page) => { root.navigate(page); } open(app) => { root.open-app(app); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
+        }
+        if page == Page.app: AppPage {
+            width: 100%; height: 100%; app: root.chosen-app; networks: root.network-names; current <=> root.app-network; network <=> root.limits-network;
+            limits <=> root.limits; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } switch-network(index) => { root.switch-app-network(index); } load(index) => { root.load-limits(index); }
+            save(index, limits) => { root.save-limits(index, limits); } clear(index) => { root.clear-limits(index); }
+            revoke(id) => { root.revoke(id); root.navigate(Page.apps); } block(id) => { root.block-app(id); root.navigate(Page.apps); }
+        }
+        if page == Page.sweep: SweepPage {
+            width: 100%; height: 100%; networks: root.network-names; network <=> root.sweep-network; items <=> root.sweep-items; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } load(index) => { root.load-sweep(index); } submit(index, to) => { root.submit-sweep(index, to); }
         }
         if page == Page.settings: SettingsPage {
             width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message;

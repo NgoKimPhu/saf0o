@@ -110,6 +110,30 @@ async fn main() -> std::io::Result<()> {
                         json!({ "standing": format!("{standing:?}"), "contracts": names, "calls": calls })
                     }))
                 }
+                ["limits", form] => {
+                    let form = serde_json::from_str(form).expect("limits");
+                    let (account, app) = wallet.read(|main| {
+                        let account = main.current_account().expect("account");
+                        let app = main.permissions[&account].keys().next().expect("app").clone();
+                        (account, app)
+                    });
+                    json!(match form {
+                        Some(form) => runtime
+                            .block_on(wallet.set_limits(&account, &app, 1, &form))
+                            .map(|()| runtime.block_on(wallet.limits(&account, &app, 1)).expect("limits"))
+                            .map_err(|error| error.message),
+                        None => {
+                            wallet.remove_limits(&account, &app, 1);
+                            Ok(None)
+                        }
+                    })
+                }
+                ["sweep", to, ref tokens @ ..] => {
+                    let to = (to.parse().expect("address"), None);
+                    let coin = tokens.last() == Some(&"coin");
+                    let tokens: Vec<_> = tokens.iter().filter_map(|token| token.parse().ok()).collect();
+                    json!(runtime.block_on(wallet.sweep(1, to, &tokens, coin)).map_err(|error| error.message).err())
+                }
                 ["check-again"] => {
                     let id = first().map(|request| request.id).unwrap_or_default();
                     json!(runtime.block_on(wallet.check_again(&id)).map_err(|error| error.message).err())

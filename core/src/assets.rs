@@ -129,7 +129,7 @@ fn decode_numbers(data: &[u8], expected: usize) -> Option<Vec<Option<U256>>> {
     Some((0..expected).map(result).collect())
 }
 
-fn balance_of(account: Address) -> Bytes {
+pub(crate) fn balance_of(account: Address) -> Bytes {
     [&hex!("70a08231")[..], account.into_word().as_slice()].concat().into()
 }
 

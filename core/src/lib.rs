@@ -13,6 +13,7 @@ pub mod codec;
 pub mod contacts;
 pub mod ens;
 pub mod gas;
+pub mod guard;
 pub mod history;
 pub mod import;
 pub mod insight;

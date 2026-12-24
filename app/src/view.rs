@@ -19,7 +19,7 @@ use saf0o_core::{
     state::Main,
 };
 use serde_json::{Value, json};
-use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
+use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
@@ -388,6 +388,18 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             view.priority = operation.fees.priority.map(|fee| format_units(fee, 9)).unwrap_or_default().into();
             view.gas = operation.gas_limits.iter().map(u64::to_string).collect::<Vec<_>>().join(", ").into();
         }
+    }
+    // Why the user set limits: requests outside them must not look like the others.
+    match saf0o_core::guard::check(main, request) {
+        Ok(limits) if limits.is_empty() => {}
+        Ok(limits) => {
+            let warnings: Vec<SharedString> = view.warnings.iter().chain(limits.iter().map(Into::into)).collect();
+            view.warnings = model(warnings);
+            if view.signs {
+                view.button = "Sign anyway".into();
+            }
+        }
+        Err(error) => view.problem = error.message.into(),
     }
     view.facts = model(judged(wallet, main, request));
     if let Some(signer) = signer {

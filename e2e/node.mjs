@@ -12,7 +12,7 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
+  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -56,6 +56,7 @@ const answer = (method, params) => {
         return '0x' + word(paid.reduce((sum, tx) => sum + BigInt(tx.value), 0n))
       }
       if (params[0].data.startsWith('0xdd62ed3e')) return '0x' + word(chain.allowance)
+      if (params[0].data.startsWith('0x70a08231')) return '0x' + word(chain.held)
       if (params[0].data.startsWith('0xc066a5b1')) return '0x' + word(chain.privileges[params[0].data.slice(-40)] ?? 0)
       return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
     case 'eth_simulateV1':

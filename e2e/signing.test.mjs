@@ -444,3 +444,48 @@ test('contacts move through a file, and a taken name is left out', async () => {
   const exported = JSON.parse(await wallet.command('export-contacts'))
   assert.equal(importAddressBookExport({}, exported).imported, 1, 'the Electron app must be able to read it')
 })
+
+test('limits of an app refuse or warn, and a limit set during the review counts', async () => {
+  const send = (value) => request('eth_sendTransaction', [{ to: OTHER, value }])
+  const limits = (form) => wallet.command(`limits ${JSON.stringify(form).replaceAll(' ', '\\u0020')}`)
+  const form = { block: true, contracts: '', spenders: '', coins: '0.5', tokens: `${TOKEN} 1.5`, until: '2099-12-31 18:00' }
+  assert.match((await limits({ ...form, contracts: 'x' })).Err, /not an address/)
+  assert.deepEqual((await limits({ ...form, tokens: '' })).Ok.coins, '0.5')
+
+  const refused = await send('0x' + (6n * 10n ** 17n).toString(16))
+  assert.equal(refused.error.code, 4100)
+  const fits = send('0x5')
+  await review()
+  await limits({ ...form, coins: '0', tokens: '' })
+  assert.match(await wallet.command('approve confirmed'), /limits/)
+  await limits({ ...form, coins: '0', tokens: '', block: false })
+  assert.match(await wallet.command('approve no'), /Confirm the warnings/)
+  assert.equal(await wallet.command('approve confirmed'), null)
+  assert.ok((await fits).result)
+
+  // The Electron app must be able to read what is stored.
+  await limits(form)
+  const { DappGuardrailsSchema } = electron('./compiled/resources/domain/dappGuardrails/index.js')
+  const saved = await until(async () => JSON.parse(await readFile(path.join(directory, 'state.json'))).dappGuardrails, (all) => {
+    const [guard] = Object.values(Object.values(Object.values(all ?? {})[0] ?? {})[0] ?? {})
+    return guard?.tokenCeilings
+  }, 600)
+  assert.ok(DappGuardrailsSchema.parse(saved))
+  await limits(null)
+})
+
+test('a sweep sends whole balances and leaves only the fee', async () => {
+  chain.held = 7n
+  chain.balance = 10n ** 18n
+  assert.match(await wallet.command(`sweep ${account} coin`), /another address/)
+  assert.equal(await wallet.command(`sweep ${OTHER} ${TOKEN} coin`), null)
+  const { operation, problem } = await review()
+  assert.equal(problem, null)
+  const value = BigInt(operation.calls[1].value)
+  const fee = operation.gas_limits.reduce((sum, gas) => sum + BigInt(gas) * BigInt(operation.fees.max), 0n)
+  assert.equal(value + fee, chain.balance, 'nothing may stay behind but the fee')
+  assert.equal(await wallet.command('approve confirmed'), null)
+  const [token, coin] = chain.mined.map((raw) => Transaction.from(raw))
+  assert.deepEqual([token.to, token.data.slice(-1)], [TOKEN, '7'])
+  assert.deepEqual([coin.to, coin.value], [OTHER, value])
+})

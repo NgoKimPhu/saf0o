@@ -44,10 +44,10 @@ tests, then tick the item.
 - [x] Import a keystore file (version 3; version 1 of 2015 is dropped), create a single key (`createFromKeystore`, `generatedWallet.js`)
 - [x] Password strength rule: at least 8, confirm below 12 characters or digits only
 - [x] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`). Reads backups of the old app too
-- [ ] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`)
-- [ ] App details, per-app chain, muted warnings (`app/dash/Dapps/DappDetails`, `mute`)
+- [x] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`): `core/src/guard.rs`. Token amounts are typed in tokens, not base units
+- [x] App details, per-app chain (`app/dash/Dapps/DappDetails`). Dropped: `mute`, because the dialogs it silences do not exist here
 - [x] Outbound allowlist (`main/egress`): `core/src/web.rs`, and `clippy.toml` forbids other HTTP clients
-- [ ] The sweep, and contract-account signature checks (`main/provider/managedSweep.ts`, `main/signatures/erc1271.ts`)
+- [x] The sweep (`main/provider/managedSweep.ts`). Dropped: `main/signatures/erc1271.ts`, which nothing in the old app calls
 
 ## 4. Networks and tokens
 - [ ] Add a network by hand, look one up on chainlist.org, edit, delete (`app/dash/Chains`, `main/chains`)

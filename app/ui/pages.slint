@@ -1,7 +1,7 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
@@ -21,6 +21,8 @@ export struct Review {
 }
 export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int, details: bool }
 export struct AppItem { id: string, name: string, detail: string, blocked: bool }
+export struct Limits { known: bool, block: bool, contracts: string, spenders: string, coins: string, tokens: string, until: string }
+export struct SweepItem { key: string, text: string, amount: string, on: bool }
 export struct Companion { id: string, name: string }
 export struct NetworkItem { id: string, name: string, detail: string, on: bool }
 export struct KeyItem { address: string, name: string, signing: bool, here: bool }
@@ -345,7 +347,8 @@ export component SendPage inherits VerticalLayout {
     callback max();
     callback submit(string, string);
     in property <[PartyItem]> parties;
-    Header { title: "Send"; back-clicked => { root.go(Page.home); } }
+    callback several();
+    Header { title: "Send"; back-clicked => { root.go(Page.home); } if asset == "": Action { small: true; y: 13px; text: "Several"; clicked => { root.several(); } } }
     if asset == "": ListView {
         vertical-stretch: 1;
         for item in assets: Pressable {
@@ -598,7 +601,7 @@ export component AppsPage inherits VerticalLayout {
     in property <[AppItem]> apps;
     in property <[Companion]> companions;
     callback go(Page);
-    callback revoke(string);
+    callback open(AppItem);
     callback unblock(string);
     callback unpair(string);
     Rectangle { height: 60px; Label { x: 20px; text: "Connected apps"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
@@ -610,7 +613,7 @@ export component AppsPage inherits VerticalLayout {
             for app in apps: HorizontalLayout {
                 spacing: 12px; height: 46px;
                 VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Label { text: app.name; overflow: elide; } Muted { text: app.detail; overflow: elide; color: app.blocked ? Theme.danger : Theme.muted; } }
-                VerticalLayout { alignment: center; Action { small: true; text: app.blocked ? "Unblock" : "Disconnect"; clicked => { if (app.blocked) { root.unblock(app.id); } else { root.revoke(app.id); } } } }
+                VerticalLayout { alignment: center; Action { small: true; text: app.blocked ? "Unblock" : "Open"; clicked => { if (app.blocked) { root.unblock(app.id); } else { root.open(app); } } } }
             }
             Action { text: "Token approvals of this account"; clicked => { root.go(Page.approvals); } }
             Divider {}
@@ -624,6 +627,83 @@ export component AppsPage inherits VerticalLayout {
         }
     }
     Tabs { page: Page.apps; go(page) => { root.go(page); } }
+}
+
+export component AppPage inherits VerticalLayout {
+    in property <AppItem> app;
+    in property <[string]> networks;
+    in-out property <int> current;
+    in-out property <int> network;
+    in-out property <Limits> limits;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback switch-network(int);
+    callback load(int);
+    callback save(int, Limits);
+    callback clear(int);
+    callback revoke(string);
+    callback block(string);
+    Header { title: app.name; back-clicked => { root.go(Page.apps); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            Muted { text: "Access to this account: " + app.detail; }
+            Muted { text: "Network the app uses"; }
+            ComboBox { model: networks; height: 42px; accessible-label: "Network the app uses"; current-index <=> root.current; selected => { root.switch-network(self.current-index); } }
+            HorizontalLayout {
+                spacing: 10px;
+                Action { small: true; text: "Disconnect"; horizontal-stretch: 1; clicked => { root.revoke(app.id); } }
+                Action { small: true; text: "Disconnect and block"; ink: Theme.danger; horizontal-stretch: 1; clicked => { root.block(app.id); } }
+            }
+            Divider {}
+            Label { text: "Limits"; font-weight: 600; }
+            Paragraph { text: "They count for each request of this app with this account. Leave a field empty for no limit, or write none to allow nothing."; }
+            Muted { text: "Network"; }
+            ComboBox { model: networks; height: 42px; accessible-label: "Network of the limits"; current-index <=> root.network; selected => { root.load(self.current-index); } }
+            coins := Field { label: "Most coins to send"; placeholder: "0.5"; mono: true; text <=> root.limits.coins; }
+            Field { label: "Most tokens to send (address amount)"; multiline: true; mono: true; text <=> root.limits.tokens; }
+            Field { label: "Contracts the app may use"; multiline: true; mono: true; text <=> root.limits.contracts; }
+            Field { label: "Addresses that may get a token approval"; multiline: true; mono: true; text <=> root.limits.spenders; }
+            Field { label: "Until (UTC)"; placeholder: "2026-12-31 18:00"; mono: true; text <=> root.limits.until; }
+            Check { text: "Refuse what is outside. Otherwise ask"; checked <=> root.limits.block; }
+            if message != "": Notice { text: message; }
+            HorizontalLayout {
+                spacing: 10px;
+                if limits.known: Action { text: "Remove the limits"; enabled: !busy; horizontal-stretch: 1; clicked => { root.clear(root.network); } }
+                Action { primary: true; text: busy ? "Saving…" : "Save the limits"; enabled: !busy; horizontal-stretch: 1; clicked => { root.save(root.network, root.limits); } }
+            }
+        }
+    }
+}
+
+export component SweepPage inherits VerticalLayout {
+    in property <[string]> networks;
+    in-out property <int> network;
+    in-out property <[SweepItem]> items;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback load(int);
+    callback submit(int, string);
+    Header { title: "Send several"; back-clicked => { root.go(Page.send); } }
+    VerticalLayout {
+        padding: 20px; spacing: 14px; vertical-stretch: 1;
+        ComboBox { model: networks; height: 42px; accessible-label: "Network"; current-index <=> root.network; selected => { root.load(self.current-index); } }
+        Muted { text: items.length == 0 ? "Nothing to send on this network" : "The whole balance of each chosen asset is sent"; }
+        ListView {
+            vertical-stretch: 1;
+            for item in items: HorizontalLayout {
+                height: 42px; spacing: 10px;
+                Check { text: item.text; checked <=> item.on; horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Mono { text: item.amount; } }
+            }
+        }
+        to := Field { label: "To"; placeholder: "0x…, name.eth, account or contact"; vertical-stretch: 0; }
+        if message != "": Notice { text: message; ink: Theme.danger; vertical-stretch: 0; }
+        Action { primary: true; text: busy ? "Checking…" : "Review"; enabled: !busy && to.text != ""; vertical-stretch: 0; clicked => { root.submit(root.network, to.text); } }
+    }
 }
 
 export component SettingsPage inherits VerticalLayout {

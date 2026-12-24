@@ -25,6 +25,7 @@ use saf0o_core::{
     assets::{Holding, parse_units, transfer},
     backup,
     gas::Fees,
+    guard,
     history::State,
     import,
     keys::Secret,
@@ -35,7 +36,7 @@ use saf0o_core::{
     wallet::Event,
 };
 use serde_json::{Value, json};
-use slint::{ComponentHandle, PhysicalPosition, PhysicalSize, SharedString, Weak};
+use slint::{ComponentHandle, Model, PhysicalPosition, PhysicalSize, SharedString, Weak};
 
 slint::include_modules!();
 
@@ -121,6 +122,12 @@ impl Ui {
         }
         app.set_page(page);
         view::refresh(app, &self.wallet);
+    }
+
+    /// The network behind an entry of the network lists.
+    fn chain_at(&self, index: i32) -> Option<u64> {
+        let index = usize::try_from(index).ok()?;
+        self.wallet.read(|main| main.enabled_chains().get(index).map(|chain| chain.id))
     }
 
     fn open_review(&self, app: &App, id: &str) {
@@ -650,6 +657,89 @@ fn connect(app: &App, ui: &Ui) {
         let account = ui.wallet.read(Main::current_account).unwrap_or_default();
         ui.wallet.revoke_access(&account, &id);
     });
+    on!(on_block_app, |ui, app, id| {
+        let account = ui.wallet.read(Main::current_account).unwrap_or_default();
+        ui.wallet.block_app(&account, &id);
+    });
+    on!(on_open_app, |ui, app, item| {
+        let used = ui.wallet.read(|main| main.origins.get(item.id.as_str()).map(|origin| origin.chain.id));
+        let index = ui.wallet.read(|main| main.enabled_chains().iter().position(|chain| Some(chain.id) == used));
+        app.set_chosen_app(item);
+        app.set_app_network(index.map_or(-1, |index| index as i32));
+        app.set_limits_network(index.unwrap_or_default() as i32);
+        ui.go(&app, Page::App);
+        app.invoke_load_limits(index.unwrap_or_default() as i32);
+    });
+    on!(on_switch_app_network, |ui, app, index| if let Some(chain) = ui.chain_at(index) {
+        ui.wallet.switch_origin_chain(&app.get_chosen_app().id, chain);
+    });
+    on!(on_load_limits, |ui, app, index| {
+        let account = ui.wallet.read(Main::current_account).unwrap_or_default();
+        let (Some(chain), wallet, id) = (ui.chain_at(index), ui.wallet.clone(), app.get_chosen_app().id) else {
+            return;
+        };
+        app.set_limits(Limits { block: true, ..Limits::default() });
+        ui.run(async move { wallet.limits(&account, &id, chain).await }, |_, app, form| {
+            if let Some(form) = form {
+                app.set_limits(Limits {
+                    known: true,
+                    block: form.block,
+                    contracts: form.contracts.into(),
+                    spenders: form.spenders.into(),
+                    coins: form.coins.into(),
+                    tokens: form.tokens.into(),
+                    until: form.until.into(),
+                });
+            }
+        });
+    });
+    on!(on_save_limits, |ui, app, index, limits| {
+        let account = ui.wallet.read(Main::current_account).unwrap_or_default();
+        let (Some(chain), wallet, id) = (ui.chain_at(index), ui.wallet.clone(), app.get_chosen_app().id) else {
+            return;
+        };
+        let form = guard::Form {
+            block: limits.block,
+            contracts: limits.contracts.into(),
+            spenders: limits.spenders.into(),
+            coins: limits.coins.into(),
+            tokens: limits.tokens.into(),
+            until: limits.until.into(),
+        };
+        ui.run(async move { wallet.set_limits(&account, &id, chain, &form).await }, |_, app, ()| {
+            app.set_limits(Limits { known: true, ..app.get_limits() });
+            app.set_message("The limits are saved".into());
+        });
+    });
+    on!(on_clear_limits, |ui, app, index| if let Some(chain) = ui.chain_at(index) {
+        let account = ui.wallet.read(Main::current_account).unwrap_or_default();
+        ui.wallet.remove_limits(&account, &app.get_chosen_app().id, chain);
+        app.set_limits(Limits { block: true, ..Limits::default() });
+        app.set_message("The limits are removed".into());
+    });
+    on!(on_load_sweep, |ui, app, index| {
+        let (Some(chain), Some(account)) = (ui.chain_at(index), ui.account()) else { return };
+        let mut held = ui.wallet.holdings(&account.to_string());
+        held.retain(|holding| holding.chain == chain && !holding.balance.is_zero());
+        // The coin goes last, because it pays for the others.
+        held.sort_by_key(|holding| holding.token.is_none());
+        let item = |holding: &Holding| SweepItem {
+            key: view::asset_key(holding).into(),
+            text: holding.symbol.as_str().into(),
+            amount: view::amount(holding.balance, holding.decimals, 6).into(),
+            on: false,
+        };
+        app.set_sweep_items(slint::ModelRc::new(slint::VecModel::from_iter(held.iter().map(item))));
+    });
+    on!(on_submit_sweep, |ui, app, index, to| {
+        let Some(chain) = ui.chain_at(index) else { return };
+        let chosen: Vec<_> =
+            app.get_sweep_items().iter().filter(|item| item.on).filter_map(|item| ui.holding(&item.key)).collect();
+        let (wallet, to) = (ui.wallet.clone(), ui.find_recipient(&to));
+        let tokens: Vec<Address> = chosen.iter().filter_map(|holding| holding.token).collect();
+        let work = async move { wallet.sweep(chain, to.await?, &tokens, tokens.len() < chosen.len()).await };
+        ui.run(work, |ui, app, id| ui.open_review(app, &id));
+    });
     on!(on_unblock, |ui, app, id| ui.wallet.update(|main| {
         let account = main.current_account().unwrap_or_default();
         main.blocked_apps.get_mut(&account).map(|apps| apps.remove(id.as_str()))
@@ -738,8 +828,7 @@ fn connect(app: &App, ui: &Ui) {
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, None)
     });
     on!(on_add_token, |ui, app, index, address| {
-        let chain = ui.wallet.read(|main| main.enabled_chains().get(index as usize).map(|chain| chain.id));
-        let (Some(chain), wallet) = (chain, ui.wallet.clone()) else { return };
+        let (Some(chain), wallet) = (ui.chain_at(index), ui.wallet.clone()) else { return };
         ui.run(async move { wallet.add_token(chain, &address).await }, |ui, app, ()| ui.go(app, Page::Home));
     });
 }
@@ -1042,6 +1131,15 @@ mod pictures {
             let received = seen(1, vec![change(None, true, one)], false);
             let swapped =
                 seen(3, vec![change(None, false, one), change(Some(usdc), true, U256::from(250_120_000))], true);
+            let _ = ui.app.upgrade_in_event_loop(|app| {
+                app.set_chosen_app(AppItem {
+                    id: "app".into(),
+                    name: "https://app.example".into(),
+                    detail: "29 days left".into(),
+                    blocked: false,
+                });
+                app.invoke_load_sweep(0);
+            });
             ui.wallet.update(|main| main.seen = vec![received.clone(), swapped]);
             // Let the panel react to the requests above first.
             tokio::time::sleep(Duration::from_millis(500)).await;
@@ -1058,6 +1156,8 @@ mod pictures {
                 ("contact", Page::Contact),
                 ("approvals", Page::Approvals),
                 ("backup", Page::Backup),
+                ("app", Page::App),
+                ("sweep", Page::Sweep),
                 ("welcome", Page::Welcome),
             ] {
                 step(name, Box::new(move |ui, app| ui.go(app, page))).await;

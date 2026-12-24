@@ -318,7 +318,16 @@ impl Wallet {
         self.emit(Event::Accounts(Some(HashSet::from([origin_id.to_owned()]))));
     }
 
-    pub(crate) fn switch_origin_chain(&self, origin_id: &str, chain: u64) {
+    /// Takes an app's access away and stops it from asking again.
+    pub fn block_app(&self, account: &str, origin_id: &str) {
+        self.update(|main| {
+            let app = serde_json::json!({ "origin": origin_id });
+            main.blocked_apps.entry(account.to_lowercase()).or_default().insert(origin_id.into(), app)
+        });
+        self.revoke_access(account, origin_id);
+    }
+
+    pub fn switch_origin_chain(&self, origin_id: &str, chain: u64) {
         let previous = self.update(|main| {
             main.origins.get_mut(origin_id).map(|origin| std::mem::replace(&mut origin.chain.id, chain))
         });
