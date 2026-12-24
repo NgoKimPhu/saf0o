@@ -2,7 +2,7 @@ import "../assets/fonts/Saf0oSans-Regular.ttf";
 import "../assets/fonts/Saf0oSans-SemiBold.ttf";
 import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
-import { Panels, Backdrop, Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
+import { Panels, Backdrop, Enter, Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
     HomePage, AccountsPage, AccountPage, AddPage, DevicePage, DeviceCard, DevicePrompt, DeviceAccount, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem, GasItem, ControlPage, BalancesPage } from "pages.slint";
 export { Panels, Theme, GasItem, Page, AddKind, AccountItem, DevicePrompt, DeviceAccount, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
@@ -29,11 +29,23 @@ export component App inherits Window {
     in-out property <bool> side-open;
     /// Whether the window has room for both. On Windows it always does, and shows the wallet panel only.
     out property <bool> split: root.width >= 840px;
-    property <length> column: split && (side-open || panel) ? root.width / 2 : root.width;
+    property <length> column: split && (side-shown || panel) ? root.width / 2 : root.width;
     /// Which panel the user works in, so an error shows up there and not in both.
     in-out property <bool> in-side;
     callback side-changed();
-    changed side-open => { side-changed(); }
+    /// How far each panel is out: 0 is hidden at the edge of the screen, or behind the wallet. As in the Electron app, the
+    /// wallet leaves faster than it comes. Only a clear window can slide, because it shows nothing where nothing is.
+    in-out property <bool> open: true;
+    /// Slides out now, and hides after it unless something shows the wallet again.
+    in-out property <bool> leaving;
+    property <float> wallet-out: open ? 1 : 0;
+    animate wallet-out { duration: open ? Theme.slide : min(40ms, Theme.slide); easing: ease-out; }
+    property <float> side-out: side-open ? 1 : 0;
+    animate side-out { duration: Theme.slide; easing: ease-out; }
+    /// Also while it slides away.
+    out property <bool> side-shown: side-open || side-out > 0;
+    changed side-shown => { side-changed(); }
+    property <float> toward: settings.left ? -1 : 1;
     in property <GasItem> gas;
     in-out property <int> gas-network;
     callback load-gas(int);
@@ -205,9 +217,9 @@ export component App inherits Window {
     keys := FocusScope {
         key-pressed(e) => { if (e.text == Key.Escape) { root.escape(); return accept; } reject }
         wallet := Backdrop {
-            x: split && side-open && settings.left ? 0 : split && panel && !settings.left ? root.width / 2 : split && side-open ? root.width / 2 : 0;
+            x: (split && (side-shown || panel) && !settings.left ? root.width / 2 : 0) + toward * (1 - wallet-out) * self.width;
             width: root.column; height: 100%; clip: true;
-            if page == Page.home: HomePage {
+            if page == Page.home: Enter { HomePage {
                 width: 100%; height: 100%;
                 account: root.account; accounts: root.accounts; assets: root.assets; requests: root.requests; activity: root.activity; apps: root.apps; unlocked: root.unlocked; notice <=> root.notice;
                 update: root.update; busy: root.busy; message: root.in-side == false ? root.message : ""; install => { root.in-side = false; root.install-update(); } skip => { root.in-side = false; root.skip-update(); }
@@ -217,137 +229,141 @@ export component App inherits Window {
                 open-record(id) => { root.in-side = false; root.record-id = id; root.navigate(Page.record); } revoke(id) => { root.in-side = false; root.revoke(id); }
                 select(id) => { root.in-side = false; root.select(id); } manage => { root.in-side = false; root.manage(root.account); }
                 copy => { root.copy(root.account.id); } lock => { root.in-side = false; root.lock(); }
-            }
-            if page == Page.review: ReviewPage {
+            } }
+            if page == Page.review: Enter { ReviewPage {
                 width: 100%; height: 100%; review: root.review; message: root.in-side == false ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = false; root.navigate(page); } approve(password, ok) => { root.in-side = false; root.approve(password, ok); }
                 decline => { root.in-side = false; root.decline(false); } never => { root.in-side = false; root.decline(true); } set-fee(m, p, g) => { root.in-side = false; root.set-fee(m, p, g); }
                 limit(call, amount) => { root.in-side = false; root.limit-approval(call, amount); } split => { root.in-side = false; root.split-batch(); } recheck => { root.in-side = false; root.check-again(); }
                 name(address) => { root.in-side = false; root.open-contact({ id: address }, Page.review); }
-            }
-            if page == Page.activity: ActivityPage {
+            } }
+            if page == Page.activity: Enter { ActivityPage {
                 width: 100%; height: 100%; items: root.activity; message: root.in-side == false ? root.message : "";
                 go(page) => { root.in-side = false; root.navigate(page); } link(url) => { root.in-side = false; root.link(url); } replace(id, cancel) => { root.in-side = false; root.replace(id, cancel); }
                 filter <=> root.activity-filter; filtered => { root.in-side = false; root.refresh(); } clear => { root.in-side = false; root.clear-activity(); }
                 open(id) => { root.in-side = false; root.record-id = id; root.navigate(Page.record); }
-            }
-            if page == Page.record: RecordPage {
+            } }
+            if page == Page.record: Enter { RecordPage {
                 width: 100%; height: 100%; lines: root.record;
                 go(page) => { root.in-side = false; root.navigate(page); } copy(text) => { root.copy(text); }
-            }
-            if page == Page.approvals: ApprovalsPage {
+            } }
+            if page == Page.approvals: Enter { ApprovalsPage {
                 width: 100%; height: 100%; items: root.allowances; message: root.in-side == false ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = false; root.navigate(page); } refresh => { root.in-side = false; root.refresh-allowances(); } revoke(id) => { root.in-side = false; root.revoke-allowance(id); } clear => { root.in-side = false; root.clear-allowances(); }
-            }
-            if page == Page.welcome: WelcomePage {
+            } }
+            if page == Page.welcome: Enter { WelcomePage {
                 width: 100%; height: 100%; message: root.in-side == false ? root.message : "";
                 import => { root.in-side = false; root.import-profile(true); } skip => { root.in-side = false; root.import-profile(false); }
-            }
-            if page == Page.balances: BalancesPage {
+            } }
+            if page == Page.balances: Enter { BalancesPage {
                 width: 100%; height: 100%; account: root.account; assets: root.assets;
                 go(page) => { root.navigate(page); } send(key) => { root.in-side = true; root.send(key); }
-            }
+            } }
         }
-        if side-open: Backdrop {
-            solid: !split;
+        if side-shown: Rectangle {
             x: split && settings.left ? root.width / 2 : 0;
             width: root.column; height: 100%; clip: true;
-            if side == Page.control: ControlPage {
+        Backdrop {
+            solid: !split;
+            x: toward * (1 - min(side-out, wallet-out)) * self.width;
+            width: 100%; height: 100%;
+            if side == Page.control: Enter { ControlPage {
                 width: 100%; height: 100%; unlocked: root.unlocked;
                 go(page) => { root.in-side = true; root.navigate(page); } link(url) => { root.link(url); } lock => { root.lock(); } quit => { root.quit(); }
-            }
-            if side == Page.accounts: AccountsPage {
+            } }
+            if side == Page.accounts: Enter { AccountsPage {
                 width: 100%; height: 100%; accounts: root.accounts;
                 go(page) => { root.in-side = true; root.navigate(page); } select(id) => { root.in-side = true; root.select(id); } manage(account) => { root.in-side = true; root.manage(account); }
-            }
-            if side == Page.account: AccountPage {
+            } }
+            if side == Page.account: Enter { AccountPage {
                 width: 100%; height: 100%; account: root.managed; upgrades: root.upgrades; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } rename(name) => { root.in-side = true; root.rename(name); } remove => { root.in-side = true; root.remove(); }
                 next => { root.in-side = true; root.next-account(root.managed.signer); } change-key(c, k, add) => { root.in-side = true; root.change-key(c, k, add); } use-key(c, k) => { root.in-side = true; root.use-key(c, k); } downgrade(chain) => { root.in-side = true; root.downgrade(chain); } upgrade(chain) => { root.in-side = true; root.upgrade(chain); } show-on-device => { root.in-side = true; root.show-on-device(); }
-            }
-            if side == Page.add: AddPage {
+            } }
+            if side == Page.add: Enter { AddPage {
                 width: 100%; height: 100%; message: root.in-side == true ? root.message : ""; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.in-side = true; root.next-account(id); }
                 go(page) => { root.in-side = true; root.navigate(page); } generate => { root.in-side = true; root.generate(); } connect(kind) => { root.in-side = true; root.connect-device(kind); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.in-side = true; root.watch(a, n); }
                 import-phrase(p, w, n) => { root.in-side = true; root.import-phrase(p, w, n); } import-key(k, w, n) => { root.in-side = true; root.import-key(k, w, n); }
                 generate-key => { root.in-side = true; root.generate-key(); } choose-keystore => { root.in-side = true; root.choose-keystore(); } import-keystore(f, o, w, n) => { root.in-side = true; root.import-keystore(f, o, w, n); }
-            }
-            if side == Page.device: DevicePage {
+            } }
+            if side == Page.device: Enter { DevicePage {
                 width: 100%; height: 100%; name: root.device; scheme: root.device-scheme; first: root.device-start; accounts: root.device-accounts; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } load(scheme, start) => { root.in-side = true; root.load-device(scheme, start); } add(account) => { root.in-side = true; root.add-device-account(account); }
-            }
-            if side == Page.send: SendPage {
+            } }
+            if side == Page.send: Enter { SendPage {
                 width: 100%; height: 100%; several => { root.in-side = true; root.load-sweep(root.sweep-network); root.navigate(Page.sweep); } assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } pick(key) => { root.in-side = true; root.send(key); } max => { root.in-side = true; root.send-max(); } submit(to, amount) => { root.in-side = true; root.submit-send(to, amount); }
-            }
-            if side == Page.apps: AppsPage {
+            } }
+            if side == Page.apps: Enter { AppsPage {
                 width: 100%; height: 100%; apps: root.apps; companions: root.companions;
                 go(page) => { root.in-side = true; root.navigate(page); } open(app) => { root.in-side = true; root.open-app(app); } unblock(id) => { root.in-side = true; root.unblock(id); } unpair(id) => { root.in-side = true; root.unpair(id); }
-            }
-            if side == Page.new-network: NewNetworkPage {
+            } }
+            if side == Page.new-network: Enter { NewNetworkPage {
                 width: 100%; height: 100%; form <=> root.network-form; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } look-up(id) => { root.in-side = true; root.look-up-network(id); } save(form) => { root.in-side = true; root.create-network(form); }
-            }
-            if side == Page.app: AppPage {
+            } }
+            if side == Page.app: Enter { AppPage {
                 width: 100%; height: 100%; app: root.chosen-app; networks: root.network-names; current <=> root.app-network; network <=> root.limits-network;
                 limits <=> root.limits; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } switch-network(index) => { root.in-side = true; root.switch-app-network(index); } load(index) => { root.in-side = true; root.load-limits(index); }
                 save(index, limits) => { root.in-side = true; root.save-limits(index, limits); } clear(index) => { root.in-side = true; root.clear-limits(index); }
                 revoke(id) => { root.in-side = true; root.revoke(id); root.navigate(Page.apps); } block(id) => { root.in-side = true; root.block-app(id); root.navigate(Page.apps); }
-            }
-            if side == Page.sweep: SweepPage {
+            } }
+            if side == Page.sweep: Enter { SweepPage {
                 width: 100%; height: 100%; networks: root.network-names; network <=> root.sweep-network; items <=> root.sweep-items; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } load(index) => { root.in-side = true; root.load-sweep(index); } submit(index, to) => { root.in-side = true; root.submit-sweep(index, to); }
-            }
-            if side == Page.inspect: InspectPage {
+            } }
+            if side == Page.inspect: Enter { InspectPage {
                 width: 100%; height: 100%; networks: root.network-names; review: root.inspected; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } inspect(text, index, to) => { root.in-side = true; root.inspect(text, index, to); }
-            }
-            if side == Page.deploy: DeployPage {
+            } }
+            if side == Page.deploy: Enter { DeployPage {
                 width: 100%; height: 100%; networks: root.network-names; file: root.deploy-file; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } choose => { root.in-side = true; root.choose-code(); } submit(code, arguments, amount, index) => { root.in-side = true; root.submit-deploy(code, arguments, amount, index); }
-            }
-            if side == Page.publish: PublishPage {
+            } }
+            if side == Page.publish: Enter { PublishPage {
                 width: 100%; height: 100%; networks: root.network-names; file: root.publish-file; contracts: root.publish-contracts; compiler <=> root.publish-compiler;
                 etherscan-key: root.settings.etherscan-key; items: root.publications; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } choose => { root.in-side = true; root.choose-source(); }
                 publish(index, address, contract, compiler, arguments, etherscan) => { root.in-side = true; root.publish(index, address, contract, compiler, arguments, etherscan); }
-            }
-            if side == Page.settings: SettingsPage {
+            } }
+            if side == Page.settings: Enter { SettingsPage {
                 width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.in-side == true ? root.message : ""; check-update => { root.in-side = true; root.check-update(); }
                 go(page) => { root.in-side = true; root.navigate(page); } set-auto-lock(i) => { root.in-side = true; root.set-auto-lock(i); } set-flag(name, on) => { root.in-side = true; root.set-flag(name, on); } set-left(on) => { root.in-side = true; root.set-left(on); }
                 set-scale(i) => { root.in-side = true; root.set-scale(i); } set-transparency(i) => { root.in-side = true; root.set-transparency(i); } set-shortcut(on, keys, key) => { root.in-side = true; root.set-shortcut(on, keys, key); } set-key(name, value) => { root.in-side = true; root.set-key(name, value); }
-            }
-            if side == Page.networks: NetworksPage {
+            } }
+            if side == Page.networks: Enter { NetworksPage {
                 width: 100%; height: 100%; networks: root.networks;
                 go(page) => { root.in-side = true; root.navigate(page); } toggled(id, on) => { root.in-side = true; root.set-network(id, on); } open(network) => { root.in-side = true; root.open-network(network); }
-            }
-            if side == Page.network: NetworkPage {
+            } }
+            if side == Page.network: Enter { NetworkPage {
                 width: 100%; height: 100%; form <=> root.network-form; change(form) => { root.in-side = true; root.change-network(form); } delete => { root.in-side = true; root.remove-network(); } name: root.network.name; endpoints: root.endpoints; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } add(url) => { root.in-side = true; root.add-endpoint(url); } toggled(id, on) => { root.in-side = true; root.set-endpoint(id, on); } remove(id) => { root.in-side = true; root.remove-endpoint(id); }
-            }
-            if side == Page.token: TokenPage {
+            } }
+            if side == Page.token: Enter { TokenPage {
                 width: 100%; height: 100%; tokens: root.tokens; found <=> root.found-tokens; alchemy-key: root.settings.alchemy-key; remove(token) => { root.in-side = true; root.remove-token(token); } find => { root.in-side = true; root.find-tokens(); } add-found => { root.in-side = true; root.add-found(); } set-key(key) => { root.in-side = true; root.set-key("alchemy", key); } networks: root.network-names; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } add(i, address) => { root.in-side = true; root.add-token(i, address); }
-            }
-            if side == Page.contacts: ContactsPage {
+            } }
+            if side == Page.contacts: Enter { ContactsPage {
                 width: 100%; height: 100%; contacts: root.contacts; message: root.in-side == true ? root.message : ""; files(save) => { root.in-side = true; root.contact-files(save); }
                 go(page) => { root.in-side = true; root.navigate(page); } open(contact) => { root.in-side = true; root.open-contact(contact, Page.contacts); }
-            }
-            if side == Page.backup: BackupPage {
+            } }
+            if side == Page.backup: Enter { BackupPage {
                 width: 100%; height: 100%; message: root.in-side == true ? root.message : ""; busy: root.busy; found: root.backup-found;
                 go(page) => { root.in-side = true; root.navigate(page); } save(password) => { root.in-side = true; root.save-backup(password); } open(password) => { root.in-side = true; root.open-backup(password); }
                 restore => { root.in-side = true; root.restore-backup(); } is-weak(password) => { root.is-weak(password) }
-            }
-            if side == Page.contact: ContactPage {
+            } }
+            if side == Page.contact: Enter { ContactPage {
                 width: 100%; height: 100%; contact: root.contact; message: root.in-side == true ? root.message : "";
                 back => { root.in-side = true; root.navigate(root.contact-back); } save(a, n, t, c) => { root.in-side = true; root.save-contact(a, n, t, c); } remove(id) => { root.in-side = true; root.remove-contact(id); }
-            }
+            } }
             // The line between the panels.
             Rectangle { x: settings.left ? 0 : parent.width - 1px; width: 1px; background: Theme.border; }
         }
+        }
         Rectangle {
             x: wallet.x; width: wallet.width; height: 100%;
-            if device-prompt != DevicePrompt.none: Rectangle {
+            if device-prompt != DevicePrompt.none: Enter {
                 background: #000000b0;
                 TouchArea {}
                 DeviceCard {
@@ -356,7 +372,7 @@ export component App inherits Window {
                     answer(text, there) => { root.answer-device(text, there); } cancel => { root.cancel-device(); }
                 }
             }
-            if pairing-code != "": Rectangle {
+            if pairing-code != "": Enter {
                 background: #000000b0;
                 TouchArea {}
                 Card {

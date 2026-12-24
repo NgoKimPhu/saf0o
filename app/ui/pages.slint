@@ -1,5 +1,5 @@
 import { ListView, ScrollView, ComboBox, Slider } from "std-widgets.slint";
-import { Panels, Glyph, Icon, IconButton, LinkRow, Heading, Backdrop, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
+import { Panels, Glyph, Icon, IconButton, LinkRow, Heading, Backdrop, Enter, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
 export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device, control, balances }
 export enum DevicePrompt { none, confirm, pin, passphrase }
@@ -387,9 +387,9 @@ export component HomePage inherits Rectangle {
         }
     }
     // The list of accounts, under the bar.
-    if choosing: Backdrop {
-        solid: true;
-        y: 64px; height: root.height - 64px; width: 100%;
+    if choosing: Enter {
+        y: 64px; height: root.height - 64px;
+        Backdrop { solid: true; }
         TouchArea {}
         VerticalLayout {
             ListView {
@@ -399,7 +399,7 @@ export component HomePage inherits Rectangle {
             HorizontalLayout { padding: 8px; Action { text: "Add account"; primary: true; horizontal-stretch: 1; clicked => { choosing = false; root.go(Page.add); } } }
         }
     }
-    if receiving: Rectangle {
+    if receiving: Enter {
         background: #000000b0;
         TouchArea { clicked => { receiving = false; } }
         Card {

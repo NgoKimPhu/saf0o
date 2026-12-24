@@ -29,12 +29,16 @@ pub fn open_link(url: &str) {
 }
 
 #[cfg(not(windows))]
-pub use panel::{clip, display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use panel::{
+    clip, display_scale, foreground_is_ours, motion, mouse_at_edge, set_transparency, use_shortcut, work_area,
+};
 #[cfg(all(test, windows))]
 pub use system::is_key;
 pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
 #[cfg(windows)]
-pub use system::{clip, display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use system::{
+    clip, display_scale, foreground_is_ours, motion, mouse_at_edge, set_transparency, use_shortcut, work_area,
+};
 
 pub struct Area {
     pub x: i32,
@@ -58,6 +62,7 @@ mod system {
     };
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Dwm::{DWMWA_TRANSITIONS_FORCEDISABLED, DwmSetWindowAttribute},
         Graphics::Gdi::{CreateRectRgn, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, SetWindowRgn},
         System::{
             LibraryLoader::GetModuleHandleW,
@@ -211,6 +216,14 @@ mod system {
         })
     }
 
+    /// Whether the user wants animations.
+    pub fn motion() -> bool {
+        let mut on = 1i32;
+        // SAFETY: writes one BOOL.
+        unsafe { SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, (&raw mut on).cast(), 0) };
+        on != 0
+    }
+
     /// The background fades by itself, see `Theme.glass`.
     pub fn set_transparency(_: u8) {}
 
@@ -224,6 +237,9 @@ mod system {
             // SAFETY: a window of this thread. The system owns the region after the call.
             unsafe {
                 SetWindowSubclass(window, Some(without_title_bar), 1, 0);
+                // The app slides by itself, and the zoom of Windows would play over it.
+                let (off, attribute) = (1i32, DWMWA_TRANSITIONS_FORCEDISABLED as u32);
+                DwmSetWindowAttribute(window, attribute, (&raw const off).cast(), 4);
                 // Makes the system ask for the style once more, now through `without_title_bar`.
                 SetWindowLongPtrW(window, GWL_STYLE, GetWindowLongPtrW(window, GWL_STYLE));
                 let region = part.map_or(ptr::null_mut(), |(x, width)| CreateRectRgn(x, 0, x + width, i16::MAX.into()));
@@ -516,6 +532,10 @@ mod panel {
         false
     }
 
+    pub fn motion() -> bool {
+        true
+    }
+
     pub fn set_transparency(_: u8) {}
 }
 
@@ -567,6 +587,10 @@ mod panel {
         let pixels = |points: f64| (points * scale) as i32;
         let (width, height) = (pixels(free.size.width), pixels(free.size.height));
         Some(Area { x: pixels(free.origin.x), y: pixels(top), width, height })
+    }
+
+    pub fn motion() -> bool {
+        true
     }
 
     /// The window is as wide as what it shows.

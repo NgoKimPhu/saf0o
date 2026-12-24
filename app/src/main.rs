@@ -266,6 +266,13 @@ impl Ui {
         app.invoke_load_gas(app.get_gas_network());
         // Before the first show the scale of the display is not known.
         self.place(&app);
+        app.set_leaving(false);
+        // Once the window is on the screen, or the slide is over before anybody sees it.
+        slint::Timer::single_shot(Duration::from_millis(40), move || {
+            if !app.get_leaving() {
+                app.set_open(true);
+            }
+        });
         self.wallet.set_visible(true);
     }
 
@@ -321,7 +328,19 @@ impl Ui {
 
     fn hide(&self) {
         let Some(app) = self.app.upgrade() else { return };
-        let _ = app.hide();
+        if app.get_clear() {
+            // Slide out first. The picture Windows keeps for the next time is then an empty one.
+            app.set_open(false);
+            app.set_leaving(true);
+            let hidden = self.app.clone();
+            slint::Timer::single_shot(Duration::from_millis(70), move || {
+                if let Some(app) = hidden.upgrade().filter(|app| app.get_leaving()) {
+                    let _ = app.hide();
+                }
+            });
+        } else {
+            let _ = app.hide();
+        }
         self.wallet.set_visible(false);
         if self.wallet.read(|main| main.rest.get("accountCloseLock").is_some_and(|value| value == true)) {
             self.wallet.lock_signers();
@@ -338,7 +357,7 @@ impl Ui {
 
     fn toggle(&self) {
         match self.app.upgrade() {
-            Some(app) if app.window().is_visible() => self.hide(),
+            Some(app) if app.window().is_visible() && !app.get_leaving() => self.hide(),
             _ => self.show(),
         }
     }
@@ -374,7 +393,7 @@ fn place(app: &App, size: f32) {
     }
     let Some(area) = platform::work_area() else { return };
     let column = ((WIDTH * scale).ceil() as i32).min(area.width);
-    let (open, left, room) = (app.get_side_open(), app.get_settings().left, area.width >= 2 * column);
+    let (open, left, room) = (app.get_side_shown(), app.get_settings().left, area.width >= 2 * column);
     let shut = if left { 0 } else { column };
     let clipped = platform::clip((room && !open).then_some((shut, column)));
     let width = if room && (open || clipped) { 2 * column } else { column };
@@ -1382,6 +1401,9 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
             ui.place(&app);
             placed.set(app.window().scale_factor());
         }
+        if app.get_leaving() {
+            return;
+        }
         let ours = platform::foreground_is_ours();
         // Only after it had the focus once, and never away from an open question.
         if ours {
@@ -1419,6 +1441,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let tray = Tray::new()?;
     app.set_panel(view::PANEL);
     app.set_clear(cfg!(windows));
+    app.set_open(!cfg!(windows));
+    app.global::<Theme>().set_motion(platform::motion());
     app.set_version(slint::format!("Version {VERSION}"));
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
