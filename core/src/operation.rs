@@ -174,6 +174,9 @@ impl Operation {
         if self.mode == Mode::Downgrade {
             return Ok(vec![Call { to: Some(self.account), value: U256::ZERO, data: Bytes::new() }]);
         }
+        if self.calls.is_empty() {
+            return Ok(vec![Call { to: Some(self.account), value: U256::ZERO, data: Bytes::new() }]);
+        }
         let data = abi::execute_by_sender(&self.calls)
             .ok_or_else(|| RpcError::invalid_params("a batch cannot create contracts"))?;
         Ok(vec![Call { to: Some(self.account), value: U256::ZERO, data }])
@@ -466,7 +469,7 @@ impl Wallet {
         let key = self.signing_key(chain, account)?;
         let call = json!([{ "to": account, "data": abi::privileges(key) }, "latest"]);
         let privilege = self.chains.quantity(chain, "eth_call", call).await.ok()?;
-        (self.signers.contains(key) && !privilege.is_zero()).then_some(key)
+        (self.can_sign_for(key) && !privilege.is_zero()).then_some(key)
     }
 
     pub(crate) async fn send_transaction(self: &Arc<Self>, call: &provider::Call<'_>) -> RpcResult {
@@ -695,7 +698,7 @@ impl Wallet {
                 }
                 operation.changes = simulation.changes;
             }
-            None if operation.mode == Mode::Downgrade => {}
+            None if operation.calls.is_empty() => {}
             None => operation.notes.push("This network could not simulate the result".into()),
         }
         self.describe(operation).await;
@@ -1041,6 +1044,17 @@ impl Wallet {
             Some(nonce) => nonce,
             None => pending.max(self.next_local_nonce(chain, operation.sender, mined)),
         };
+        if let Some(holder) = self.holder(operation.sender) {
+            if operation.mode.sets_code() {
+                return Ok(vec![(nonce, self.delegate_on_device(holder, operation.delegation(nonce)?).await?)]);
+            }
+            // All of them are signed before the first one goes out, so a refusal in the middle sends nothing.
+            let mut signed = vec![];
+            for transaction in operation.transactions(nonce)? {
+                signed.push((transaction.nonce, self.sign_on_device(holder.clone(), transaction).await?));
+            }
+            return Ok(signed);
+        }
         let signed = self.signers.with_key(operation.sender, |key| {
             if operation.mode.sets_code() {
                 let signed = operation.delegation(nonce)?.sign(key).map_err(internal)?;

@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 
 use crate::{
     Wallet, abi,
+    keys::code_hash,
     operation::{Atomic, Call, Mode, Operation, delegate_of},
     rpc::{RpcError, RpcResult, quantity},
     state::Main,
@@ -110,8 +111,8 @@ impl Wallet {
         let check = async |key: Address| {
             let call = json!([{ "to": account, "data": abi::privileges(key) }, "latest"]);
             let privilege = self.chains.quantity(chain, "eth_call", call).await?;
-            let key = AccountKey { address: key, signing: signing == Some(key), here: self.signers.contains(key) };
-            Ok((!privilege.is_zero()).then_some(key))
+            let key = AccountKey { address: key, signing: signing == Some(key), here: self.can_sign_for(key) };
+            Ok::<_, RpcError>((!privilege.is_zero()).then_some(key))
         };
         let active = futures_util::future::try_join_all(found.into_iter().map(check)).await?;
         Ok(Some(AccountKeys { active: active.into_iter().flatten().collect(), complete }))
@@ -174,6 +175,19 @@ impl Wallet {
             return Err(failed("The network could not list the keys of this account. Try again"));
         }
         Ok(AccountKeys { active: vec![], complete: true })
+    }
+
+    /// Gives a plain account the Ambire code and does nothing else. A Trezor cannot do both at once.
+    pub async fn propose_upgrade(self: &Arc<Self>, chain: u64, account: Address) -> RpcResult<String> {
+        if !self.can_upgrade(chain, account) || !self.code(chain, account).await?.is_empty() {
+            return Err(failed("This account cannot be upgraded on this network"));
+        }
+        if code_hash(&self.code(chain, tx::AMBIRE).await?) != tx::AMBIRE_CODE_HASH {
+            return Err(failed("The Ambire contract does not exist on this network"));
+        }
+        let mut operation = Operation::new(chain, account, vec![]);
+        operation.mode = Mode::Upgrade;
+        self.propose(operation).await
     }
 
     /// Removes the smart account code, so the account is a plain one again. The contract's storage stays, so a

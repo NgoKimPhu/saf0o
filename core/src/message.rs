@@ -257,10 +257,10 @@ impl Wallet {
     }
 
     /// Signs a message or typed data the user accepted. After an error they can fix, it stays open.
-    pub fn approve_signature(&self, id: &str, confirmed: bool) -> RpcResult<()> {
+    pub async fn approve_signature(&self, id: &str, confirmed: bool) -> RpcResult<()> {
         let gone = || RpcError::new(-32603, "This request is no longer available");
         let request = self.requests.approve(id).ok_or_else(gone)?;
-        let signature = (|| {
+        let signature = async {
             let (digest, method, warnings): (B256, _, _) = match &request.kind {
                 Kind::Message(message) => (eip191_hash_message(&message.bytes), &message.method, &message.warnings),
                 Kind::TypedData(request) => (request.typed.digest, &request.method, &request.warnings),
@@ -274,13 +274,17 @@ impl Wallet {
                 return Err(RpcError::new(4100, "The app no longer has access to this account"));
             }
             let account: Address = request.account.parse().map_err(|_| gone())?;
-            let signature = self.signers.with_key(account, |key| key.sign(digest))?;
+            let signature = match (self.holder(account), &request.kind) {
+                (Some(holder), Kind::Message(message)) => self.message_on_device(holder, message.bytes.clone()).await?,
+                (Some(holder), Kind::TypedData(request)) => self.typed_on_device(holder, request.typed.clone()).await?,
+                _ => self.signers.with_key(account, |key| key.sign(digest))?,
+            };
             if signature.recover(digest) != Some(account) {
                 return Err(RpcError::new(-32603, "The signature check failed"));
             }
             Ok(signature.to_hex())
-        })();
-        match signature {
+        };
+        match signature.await {
             Ok(signature) => {
                 self.requests.finish(id, Ok(signature.into()));
                 self.note_answer(&request, true);

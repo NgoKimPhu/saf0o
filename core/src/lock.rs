@@ -27,6 +27,7 @@ fn should_lock(setting: &Value, slept: bool, screen_locked: bool, idle: Option<D
 impl Wallet {
     pub fn lock_signers(&self) {
         self.signers.lock(None);
+        self.hardware.lock();
         self.emit(Event::Changed);
     }
 }

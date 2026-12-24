@@ -10,6 +10,7 @@ use saf0o_core::{
     ambire::key_change,
     assets::{Holding, format_units},
     chains::Status,
+    hardware::Prompt,
     history::{Record, State, paid_fee},
     insight::{self, Facts, Gap, Level, Standing},
     now_ms,
@@ -23,8 +24,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
-    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, PublicationItem, RequestItem, Review, Settings,
-    SignerItem, TokenItem,
+    DevicePrompt, EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, PublicationItem, RequestItem, Review,
+    Settings, SignerItem, TokenItem,
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -406,8 +407,11 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
     if let Some(signer) = signer {
         view.signer = main.name_of(signer).map_or_else(|| short(signer), str::to_owned).into();
         view.signer_address = short(signer).into();
-        view.watch = view.signs && !wallet.signers.contains(signer);
+        view.watch = view.signs && !wallet.can_sign_for(signer);
         view.locked = view.signs && !view.watch && signer_of(wallet, signer).is_some_and(|(_, locked)| locked);
+        if let Some(holder) = wallet.holder(signer).filter(|_| view.signs) {
+            view.button = format!("Sign on the {}", holder.kind.name()).into();
+        }
         if view.watch {
             view.problem = "This account is only watched, so it cannot sign".into();
         }
@@ -929,6 +933,16 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     if app.get_page() == Page::Publish {
         app.set_publications(model(wallet.publications().iter().map(|job| publication(&main, job))));
     }
+    let prompt = wallet.hardware.prompt();
+    if let Some((kind, _)) = prompt {
+        app.set_device(kind.name().into());
+    }
+    app.set_device_prompt(match prompt {
+        None => DevicePrompt::None,
+        Some((_, Prompt::Confirm)) => DevicePrompt::Confirm,
+        Some((_, Prompt::Pin)) => DevicePrompt::Pin,
+        Some((_, Prompt::Passphrase)) => DevicePrompt::Passphrase,
+    });
     app.set_update(wallet.offered_update().map(|update| update.version).unwrap_or_default().into());
     app.set_activity(model(activities(&main, &selected, app.get_activity_filter())));
     if app.get_page() == Page::Record {

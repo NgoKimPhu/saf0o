@@ -1,7 +1,9 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device }
+export enum DevicePrompt { none, confirm, pin, passphrase }
+export struct DeviceAccount { path: string, address: string, short: string, known: bool }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
@@ -29,7 +31,7 @@ export struct SweepItem { key: string, text: string, amount: string, on: bool }
 export struct Companion { id: string, name: string }
 export struct NetworkItem { id: string, name: string, detail: string, on: bool }
 export struct KeyItem { address: string, name: string, signing: bool, here: bool }
-export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, complete: bool }
+export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, complete: bool, off: bool }
 export struct SignerItem { id: string, name: string }
 export struct EndpointItem { id: string, name: string, status: string, on: bool }
 
@@ -211,6 +213,8 @@ export component AccountPage inherits VerticalLayout {
     callback remove();
     callback next();
     callback downgrade(string);
+    callback upgrade(string);
+    callback show-on-device();
     property <bool> confirm;
     Header { title: account.name; back-clicked => { root.go(Page.accounts); } }
     ScrollView {
@@ -224,8 +228,15 @@ export component AccountPage inherits VerticalLayout {
                 VerticalLayout { alignment: end; Action { text: "Save"; height: 42px; clicked => { root.rename(name.text); } } }
             }
             if account.kind == "Phrase": Action { text: "Add the next account of this phrase"; clicked => { root.next(); } }
+            if account.kind == "Ledger" || account.kind == "Trezor": Action { text: busy ? "Look at the " + account.kind : "Show the address on the " + account.kind; enabled: !busy; clicked => { root.show-on-device(); } }
             for chain in upgrades: Card {
-                VerticalLayout {
+                if chain.off: VerticalLayout {
+                    padding: 14px; spacing: 10px;
+                    Label { text: "Plain account on " + chain.name; font-weight: 600; }
+                    Paragraph { text: "As an Ambire smart account it can do several calls at once. The Trezor needs firmware 2.12.5 and experimental features for this."; }
+                    Action { small: true; enabled: !busy; text: "Make it a smart account"; clicked => { root.upgrade(chain.id); } }
+                }
+                if !chain.off: VerticalLayout {
                     padding: 14px; spacing: 10px;
                     Label { text: "Smart account on " + chain.name; font-weight: 600; }
                     Paragraph { text: "This account runs contract code there, so it can do several calls at once."; }
@@ -276,6 +287,7 @@ export component AddPage inherits VerticalLayout {
     callback generate-key();
     callback choose-keystore();
     callback import-keystore(string, string, string, string);
+    callback connect(int);
     property <string> file-password;
     callback import-phrase(string, string, string);
     callback import-key(string, string, string);
@@ -294,6 +306,8 @@ export component AddPage inherits VerticalLayout {
                 Action { text: "Import a recovery phrase"; clicked => { kind = AddKind.phrase; } }
                 Action { text: "Import a private key"; clicked => { kind = AddKind.key; } }
                 Action { text: "Import a keystore file"; clicked => { root.choose-keystore(); } }
+                Action { text: "Connect a Ledger"; clicked => { root.connect(0); } }
+                Action { text: "Connect a Trezor"; clicked => { root.connect(1); } }
                 Action { text: "Create a single private key"; clicked => { root.generate-key(); kind = AddKind.single; } }
                 Action { text: "Watch an address"; clicked => { kind = AddKind.watch; } }
                 if signers.length > 0: Divider {}
@@ -347,6 +361,88 @@ export component AddPage inherits VerticalLayout {
     pure callback is-weak(string) -> bool;
     property <bool> weak: root.first != "" && root.is-weak(root.first);
     property <bool> saved;
+}
+
+/// Accounts of a Ledger or Trezor.
+export component DevicePage inherits VerticalLayout {
+    in property <string> name;
+    in property <int> scheme;
+    in property <int> first;
+    in property <[DeviceAccount]> accounts;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    /// Scheme, and the number of the first account.
+    callback load(int, int);
+    callback add(DeviceAccount);
+    Header { title: "Connect a " + name; back-clicked => { root.go(Page.add); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            Paragraph { text: name == "Ledger" ? "Connect the Ledger with a cable, unlock it, and open its Ethereum app." : "Connect the Trezor with a cable, and close Trezor Suite."; }
+            VerticalLayout {
+                spacing: 6px;
+                Muted { text: "How the accounts are numbered"; }
+                Choice { options: ["Ledger Live", "Old Ledger", "Standard", "Testnet"]; current: scheme; chosen(i) => { if (!busy) { root.load(i, 0); } } }
+            }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            if busy: Muted { text: "Reading the accounts…"; }
+            if !busy && accounts.length == 0: Action { text: "Try again"; primary: true; clicked => { root.load(scheme, first); } }
+            for account in accounts: Card {
+                HorizontalLayout {
+                    padding: 12px; spacing: 10px;
+                    VerticalLayout { alignment: center; spacing: 2px; horizontal-stretch: 1; Mono { text: account.short; } Muted { text: account.path; font-size: 12px; } }
+                    VerticalLayout { alignment: center; Action { small: true; text: account.known ? "Added" : "Add"; label: "Add " + account.short; enabled: !busy && !account.known; clicked => { root.add(account); } } }
+                }
+            }
+            if accounts.length > 0: HorizontalLayout {
+                spacing: 10px;
+                Action { small: true; horizontal-stretch: 1; text: "Previous"; enabled: !busy && first > 0; clicked => { root.load(scheme, first - 5); } }
+                Action { small: true; horizontal-stretch: 1; text: "Next"; enabled: !busy; clicked => { root.load(scheme, first + 5); } }
+            }
+        }
+    }
+}
+
+/// What a hardware wallet wants from the user now.
+export component DeviceCard inherits Card {
+    in property <string> name;
+    in property <DevicePrompt> prompt;
+    /// The text, and whether to type it on the device instead.
+    callback answer(string, bool);
+    callback cancel();
+    property <string> pin;
+    height: content.preferred-height;
+    content := VerticalLayout {
+        padding: 22px; spacing: 14px;
+        Label { text: prompt == DevicePrompt.pin ? "PIN of the Trezor" : prompt == DevicePrompt.passphrase ? "Passphrase of the Trezor" : "Look at the " + name; font-size: 18px; font-weight: 600; }
+        if prompt == DevicePrompt.confirm: Paragraph { text: "Compare what it shows with what you want. Then confirm or refuse there."; }
+        if prompt == DevicePrompt.pin: Paragraph { text: "The Trezor shows where each digit is. Press the same places here."; }
+        if prompt == DevicePrompt.pin: Mono { text: pin == "" ? " " : pin; font-size: 24px; horizontal-alignment: center; accessible-role: none; }
+        if prompt == DevicePrompt.pin: VerticalLayout {
+            spacing: 8px;
+            for row in 3: HorizontalLayout {
+                spacing: 8px;
+                for column in 3: Action {
+                    horizontal-stretch: 1; text: "•"; label: "Row " + (row + 1) + ", column " + (column + 1);
+                    clicked => { root.places += (2 - row) * 3 + column + 1; root.pin += "•"; }
+                }
+            }
+        }
+        if prompt == DevicePrompt.passphrase: Paragraph { text: "Each passphrase opens different accounts. Leave it empty for the accounts without one."; }
+        if prompt == DevicePrompt.passphrase: phrase := Field { placeholder: "Passphrase"; secret: true; text <=> root.places; accepted => { root.answer(self.text, false); } init => { self.grab(); } }
+        if prompt == DevicePrompt.passphrase: Action { text: "Type it on the Trezor"; clicked => { root.answer("", true); } }
+        HorizontalLayout {
+            spacing: 10px;
+            Action { text: "Cancel"; horizontal-stretch: 1; clicked => { root.cancel(); } }
+            if prompt == DevicePrompt.pin: Action { text: "Clear"; horizontal-stretch: 1; clicked => { root.places = ""; root.pin = ""; } }
+            if prompt != DevicePrompt.confirm: Action { text: "Continue"; primary: true; horizontal-stretch: 1; enabled: prompt == DevicePrompt.passphrase || root.places != ""; clicked => { root.answer(root.places, false); } }
+        }
+    }
+    /// The passphrase, or the places of the digits. One question can follow another at once.
+    property <string> places;
+    changed prompt => { places = ""; pin = ""; }
 }
 
 export component SendPage inherits VerticalLayout {

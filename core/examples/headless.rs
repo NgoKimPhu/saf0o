@@ -4,8 +4,18 @@
 use std::{io::BufRead, path::PathBuf};
 
 use alloy_primitives::U256;
-use saf0o_core::{Wallet, api::server, publish, requests::Kind};
+use saf0o_core::{
+    Wallet,
+    api::server,
+    hardware::{self, Passphrase, Prompt, Scheme},
+    publish,
+    requests::Kind,
+};
 use serde_json::json;
+
+fn device(kind: &str) -> hardware::Kind {
+    if kind == "ledger" { hardware::Kind::Ledger } else { hardware::Kind::Trezor }
+}
 
 #[tokio::main]
 async fn main() -> std::io::Result<()> {
@@ -176,6 +186,42 @@ async fn main() -> std::io::Result<()> {
                 ["install-update", program] => {
                     json!(runtime.block_on(wallet.install_update(program.into())).map_err(|error| error.message).err())
                 }
+                ["device-accounts", kind, scheme, start] => {
+                    let scheme =
+                        Scheme::ALL.into_iter().find(|known| known.path(7) == *scheme).expect("path of index 7");
+                    let list = wallet.hardware_accounts(device(kind), scheme, start.parse().expect("start"));
+                    json!(runtime.block_on(list).map_err(|error| error.message))
+                }
+                ["add-device-account", kind, path, address] => {
+                    wallet.add_hardware_account(device(kind), path, address.parse().expect("address"));
+                    json!(null)
+                }
+                // Answers the next question of a device, which comes while a later command runs.
+                ["device-answer", text] => {
+                    let (wallet, text) = (wallet.clone(), text.to_string());
+                    std::thread::spawn(move || {
+                        while !matches!(wallet.hardware.prompt(), Some((_, Prompt::Pin | Prompt::Passphrase))) {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                        }
+                        // A file is for answers that depend on what the device shows.
+                        let mut answer = if text.starts_with('/') { String::new() } else { text.clone() };
+                        while answer.is_empty() {
+                            std::thread::sleep(std::time::Duration::from_millis(20));
+                            answer = std::fs::read_to_string(&text).unwrap_or_default();
+                        }
+                        wallet.hardware.answer(Passphrase::Typed(answer.into()));
+                    });
+                    json!(null)
+                }
+                ["show-on-device", address] => {
+                    let show = wallet.show_on_device(address.parse().expect("address"));
+                    json!(runtime.block_on(show).map_err(|error| error.message).err())
+                }
+                ["upgrade", chain, address] => {
+                    let upgrade =
+                        wallet.propose_upgrade(chain.parse().expect("chain"), address.parse().expect("address"));
+                    json!(runtime.block_on(upgrade).map_err(|error| error.message).err())
+                }
                 ["publications"] => {
                     runtime.block_on(wallet.refresh_publications());
                     json!(wallet.publications())
@@ -227,7 +273,7 @@ async fn main() -> std::io::Result<()> {
                     json!(keys.ok().flatten().map(|keys| (keys.active.len(), keys.complete)))
                 }
                 ["lock"] => {
-                    wallet.signers.lock(None);
+                    wallet.lock_signers();
                     json!(true)
                 }
                 ["unlock", password] => {
@@ -246,7 +292,9 @@ async fn main() -> std::io::Result<()> {
                         Some(request) if matches!(request.kind, Kind::Operation(_)) => {
                             runtime.block_on(wallet.approve_operation(&request.id, confirmed == "confirmed"))
                         }
-                        Some(request) => wallet.approve_signature(&request.id, confirmed == "confirmed"),
+                        Some(request) => {
+                            runtime.block_on(wallet.approve_signature(&request.id, confirmed == "confirmed"))
+                        }
                         None => Ok(()),
                     }
                     .map_err(|error| error.message)

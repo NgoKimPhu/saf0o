@@ -12,7 +12,7 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0 })
+  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -31,7 +31,8 @@ const answer = (method, params) => {
     case 'eth_getBalance': return '0x' + chain.balance.toString(16)
     case 'eth_getTransactionCount': return '0x' + chain.nonce.toString(16)
     case 'eth_getCode': return chain.code[params[0].toLowerCase()] ?? '0x'
-    case 'eth_feeHistory': return { oldestBlock: '0x1', baseFeePerGas: Array(3).fill('0x40'), gasUsedRatio: [0.5, 0.5], reward: [['0x3', '0x5'], ['0x3', '0x5']] }
+    case 'eth_feeHistory': return { oldestBlock: '0x1', baseFeePerGas: Array(3).fill(chain.baseFee), gasUsedRatio: [0.5, 0.5], reward: [['0x3', '0x5'], ['0x3', '0x5']] }
+    case 'eth_gasPrice': return '0x3b9aca00'
     case 'eth_estimateGas':
       if (chain.estimate === 'fail') throw { code: 3, message: 'execution reverted: nope' }
       return chain.estimate

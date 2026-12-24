@@ -95,10 +95,6 @@ impl List {
         bytes.extend_from_slice(&self.0);
         bytes
     }
-
-    fn copy(&self) -> Self {
-        Self(self.0.clone())
-    }
 }
 
 fn access_list(items: &[AccessListItem]) -> List {
@@ -124,7 +120,7 @@ impl Transaction {
         price.saturating_mul(U256::from(self.gas_limit))
     }
 
-    fn validate(&self) -> Result<(), &'static str> {
+    pub(crate) fn validate(&self) -> Result<(), &'static str> {
         if self.chain == 0 {
             return Err("could not determine chain id for transaction");
         }
@@ -175,20 +171,34 @@ impl Transaction {
         fields.finish(if kind == 0 { &[] } else { std::slice::from_ref(&kind) })
     }
 
-    pub fn sign(&self, key: &Key) -> Result<Signed, &'static str> {
+    /// What gets hashed and signed, and how many bytes at its end are the chain id of the old format.
+    pub fn payload(&self) -> (Vec<u8>, usize) {
+        let (mut fields, kind) = self.fields();
+        if kind != 0 {
+            return (fields.finish(&[kind]), 0);
+        }
+        // EIP-155: the chain id is signed, then folded into v.
+        let before = fields.0.len();
+        fields.add(self.chain).add(0u8).add(0u8);
+        (fields.finish(&[]), fields.0.len() - before)
+    }
+
+    /// Checks the transaction, lets `sign` sign its hash, and puts the signature in.
+    pub fn complete(&self, sign: impl FnOnce(B256) -> Result<Signature, &'static str>) -> Result<Signed, &'static str> {
         self.validate()?;
         let (mut fields, kind) = self.fields();
-        if kind == 0 {
-            // EIP-155: the chain id is signed, then folded into v.
-            let v = self.chain.checked_mul(2).and_then(|twice| twice.checked_add(35)).ok_or("invalid chain id")?;
-            let payload = fields.copy().add(self.chain).add(0u8).add(0u8).finish(&[]);
-            let signature = key.sign(keccak256(payload));
-            fields.add_signature(v + u64::from(signature.odd), &signature);
-            return Ok(Signed::new(fields.finish(&[])));
-        }
-        let signature = key.sign(keccak256(fields.finish(&[kind])));
-        fields.add_signature(signature.odd.into(), &signature);
-        Ok(Signed::new(fields.finish(&[kind])))
+        let v = if kind == 0 {
+            self.chain.checked_mul(2).and_then(|twice| twice.checked_add(35)).ok_or("invalid chain id")?
+        } else {
+            0
+        };
+        let signature = sign(keccak256(self.payload().0))?;
+        fields.add_signature(v + u64::from(signature.odd), &signature);
+        Ok(Signed::new(fields.finish(if kind == 0 { &[] } else { std::slice::from_ref(&kind) })))
+    }
+
+    pub fn sign(&self, key: &Key) -> Result<Signed, &'static str> {
+        self.complete(|digest| Ok(key.sign(digest)))
     }
 }
 
@@ -223,15 +233,24 @@ impl Delegation {
 
     /// The checks run here, next to the key, so no caller can skip them.
     pub fn sign(&self, key: &Key) -> Result<Signed, &'static str> {
+        self.complete(key.address(), |digest| Ok(key.sign(digest)))
+    }
+
+    /// Lets `sign` sign the hash of the authorization, then the one of the transaction around it.
+    pub fn complete(
+        &self,
+        signer: Address,
+        mut sign: impl FnMut(B256) -> Result<Signature, &'static str>,
+    ) -> Result<Signed, &'static str> {
         self.validate()?;
-        if key.address() != self.authority {
+        if signer != self.authority {
             return Err("this key does not control the account");
         }
         let delegate = self.delegate.unwrap_or_default();
         // The transaction itself uses `nonce`, so the authorization in it needs the next one.
         let mut authorization = List::default();
         authorization.add(self.chain).add(delegate).add(self.nonce + 1);
-        let signature = key.sign(keccak256(authorization.finish(&[5])));
+        let signature = sign(keccak256(authorization.finish(&[5])))?;
         authorization.add_signature(signature.odd.into(), &signature);
 
         let mut fields = List::default();
@@ -239,7 +258,7 @@ impl Delegation {
         fields.add(self.authority).add(U256::ZERO).add(&self.data).add_list(&List::default());
         let mut authorizations = List::default();
         fields.add_list(authorizations.add_list(&authorization));
-        let signature = key.sign(keccak256(fields.finish(&[4])));
+        let signature = sign(keccak256(fields.finish(&[4])))?;
         fields.add_signature(signature.odd.into(), &signature);
         Ok(Signed::new(fields.finish(&[4])))
     }

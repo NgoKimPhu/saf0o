@@ -6,7 +6,7 @@ use alloy_primitives::Address;
 use serde_json::{Value, json};
 
 use crate::{
-    Wallet, chains,
+    Wallet, chains, hardware,
     keys::Secret,
     now_ms,
     rpc::{RpcError, RpcResult},
@@ -65,6 +65,15 @@ impl Wallet {
         self.update(|main| main.accounts.insert(id(address), account(address, name, "address", None)));
         self.select_account(&id(address));
         Ok(())
+    }
+
+    /// Adds an account whose key is on a Ledger or Trezor, and selects it.
+    pub fn add_hardware_account(self: &Arc<Self>, kind: hardware::Kind, path: &str, address: Address) {
+        self.update(|main| {
+            let new = || account(address, kind.name(), kind.id(), None);
+            hardware::mark(main.accounts.entry(id(address)).or_insert_with(new), kind, path);
+        });
+        self.select_account(&id(address));
     }
 
     fn insert_account(&self, address: Address, name: &str, kind: Kind, signer: &str) {
@@ -254,7 +263,7 @@ pub fn parse_address(text: &str) -> RpcResult<Address> {
 
 /// The account this wallet can sign for, if any.
 pub fn can_sign(wallet: &Wallet, address: &str) -> bool {
-    address.parse().is_ok_and(|address| wallet.signers.contains(address))
+    address.parse().is_ok_and(|address| wallet.can_sign_for(address))
 }
 
 #[cfg(test)]

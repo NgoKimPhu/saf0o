@@ -36,10 +36,16 @@ tests, then tick the item.
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
-- [ ] Ledger over USB: accounts, derivation paths, all signature types (`main/signers/ledger`, `hardwareDerivation`)
-- [ ] Trezor: pairing, PIN, passphrase, typed data, EIP-7702 on firmware 2.12.5+ (`main/signers/trezor`)
-- [ ] Show an address on the device (`verifyAddress`)
-- Pass check: signed bytes equal the Electron app's for the same request. New crates need a scan first (rule in `NOTES.md`).
+**No real device was used.** The USB part (`core/src/hardware/usb.rs`) compiles for Windows and Linux and never ran with a
+device: an owner of one must try it first. No new crate was needed.
+- [x] Ledger: accounts, derivation paths, all signature types. `e2e/ledger.test.mjs` plays the device and compares every command
+      with the ones of the official library
+- [x] Trezor: PIN, passphrase, typed data, EIP-7702 on firmware 2.12.5+. `e2e/devices/trezor.mjs` signs with the official
+      emulators of the Safe 5, Model T (2.12.5) and One (1.14.0), which run the real firmware
+- [x] Show an address on the device
+- [ ] Owner decides: the Trezor Safe 7 needs a key exchange (X25519) that no crate here offers. It would need `x25519-dalek`
+- Not there: macOS (needs IOKit and a Mac), a Trezor One with firmware from before 2019 (it has no WebUSB), names of tokens
+  on the Ledger screen (Ledger's own servers would learn each transaction)
 
 ## 3. Accounts and protection
 - [x] Import a keystore file (version 3; version 1 of 2015 is dropped), create a single key (`createFromKeystore`, `generatedWallet.js`)
@@ -79,7 +85,7 @@ tests, then tick the item.
       untouched until the owner says otherwise. Show the user only what could not be read
 - [ ] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working
 - [x] Every old setting is either used or listed here as dropped (compared with `main/store/state/index.ts`). Dropped, besides
-      the ones above: `mute.*` (dialogs that do not exist here), `lattice*`. `ledger.*`, `trezor.*`, `hardwareDerivation`: section 2
+      the ones above: `mute.*` (dialogs that do not exist here), `lattice*`, `hardwareDerivation` and `ledger.liveAccountLimit` (the page shows five accounts and has a "Next" button)
 
 The switch itself (replace the install, delete Electron) waits for the owner.
 

@@ -63,6 +63,86 @@ impl TypedData {
     }
 }
 
+/// What a type is, for devices that show typed data field by field.
+pub(crate) enum Shape<'a> {
+    /// Unsigned and signed numbers, with their size in bytes.
+    Uint(usize),
+    Int(usize),
+    /// `None` for any length.
+    Bytes(Option<usize>),
+    Text,
+    Bool,
+    Address,
+    Array(&'a str, Option<usize>),
+    /// With the number of its fields.
+    Struct(usize),
+}
+
+impl TypedData {
+    /// The hashes of the domain and of the message. A message that is only its domain has no second one.
+    pub(crate) fn hashes(&self) -> Option<(B256, Option<B256>)> {
+        let types = self.data["types"].as_object()?;
+        let primary = self.data["primaryType"].as_str()?;
+        let hash = |kind: &str, field: &str| hash_struct(types, kind, self.data[field].as_object()?, self.version).ok();
+        let message = if primary == "EIP712Domain" { None } else { Some(hash(primary, "message")?) };
+        Some((hash("EIP712Domain", "domain")?, message))
+    }
+
+    /// Names and types of the fields of a struct.
+    pub(crate) fn fields(&self, name: &str) -> Vec<(&str, &str)> {
+        let fields = self.data["types"].as_object().map(|types| fields(types, name)).unwrap_or_default();
+        fields.into_iter().map(|field| (field.name, field.kind)).collect()
+    }
+
+    pub(crate) fn shape<'a>(&self, kind: &'a str) -> Option<Shape<'a>> {
+        if let Some((element, length)) = array_element(kind) {
+            return Some(Shape::Array(element, length));
+        }
+        Some(match kind {
+            "string" => Shape::Text,
+            "bytes" => Shape::Bytes(None),
+            "bool" => Shape::Bool,
+            "address" => Shape::Address,
+            _ if self.data["types"].get(kind).is_some() => Shape::Struct(self.fields(kind).len()),
+            _ if bytes_type(kind).is_some() => Shape::Bytes(bytes_type(kind)),
+            _ => match integer_type(kind)? {
+                (true, bits) => Shape::Int(bits / 8),
+                (false, bits) => Shape::Uint(bits / 8),
+            },
+        })
+    }
+
+    /// The value at a place: 0 for the domain or 1 for the message, then the position in each struct or array.
+    /// An array itself gives its length.
+    pub(crate) fn value_at(&self, path: &[u64]) -> Option<Vec<u8>> {
+        let (root, steps) = path.split_first()?;
+        let (mut kind, mut value) = match root {
+            0 => ("EIP712Domain", &self.data["domain"]),
+            1 => (self.data["primaryType"].as_str()?, &self.data["message"]),
+            _ => return None,
+        };
+        for step in steps {
+            let step = usize::try_from(*step).ok()?;
+            (kind, value) = if let Some((element, _)) = array_element(kind) {
+                (element, value.get(step)?)
+            } else {
+                let (name, kind) = *self.fields(kind).get(step)?;
+                (kind, value.get(name)?)
+            };
+        }
+        if array_element(kind).is_some() {
+            return Some(u16::try_from(value.as_array()?.len()).ok()?.to_be_bytes().to_vec());
+        }
+        match (kind, value) {
+            ("string", Value::String(text)) => Some(text.as_bytes().to_vec()),
+            ("bytes", Value::String(text)) => text_or_hex(text).ok(),
+            ("address" | "bool", _) => pack(kind, value).ok(),
+            _ if bytes_type(kind).is_some() || integer_type(kind).is_some() => pack(kind, value).ok(),
+            _ => None,
+        }
+    }
+}
+
 /// Removes the fields that no type names. The signature does not cover them, so an app could use them to show
 /// the user something else than what they sign.
 fn keep_signed(types: &Object, kind: &str, value: &mut Value) {

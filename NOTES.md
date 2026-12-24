@@ -22,6 +22,8 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
   `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
 
 - `scripts/pictures.sh <folder>` renders every screen. It also shows how to build on Linux without fontconfig headers.
+- `SAF0O_FAKE_DEVICE=<address:port>` in a debug build talks to a hardware wallet over UDP instead of USB. `e2e/ledger.test.mjs` and
+  `e2e/devices/trezor.mjs` use it. The second one is not in `scripts/check.sh`: run it after changes in `core/src/hardware`.
 - `e2e/app.test.mjs` uses the real window through Xvfb and xdotool. After a layout change, its click positions may need an update.
 - The `backend-winit-x11` feature keeps Wayland-only crates out of the tree. It changes nothing on Windows and macOS.
 - `history` is this app's own record of sent transactions. The Electron app's activity lists stay untouched beside it.

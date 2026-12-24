@@ -26,11 +26,12 @@ use saf0o_core::{
     backup,
     gas::Fees,
     guard,
+    hardware::{self, Passphrase, Scheme},
     history::State,
     import,
     keys::Secret,
     networks,
-    operation::Operation,
+    operation::{Operation, short},
     publish,
     requests::Kind,
     rpc::{RpcError, RpcResult},
@@ -352,6 +353,25 @@ fn load_upgrades(ui: &Ui, app: &App) {
             if app.get_managed().id != id {
                 return;
             }
+            let name = |chain: u64| {
+                wallet.read(|main| main.chain(chain).map(|chain| chain.name.as_str().into())).unwrap_or_default()
+            };
+            // Accounts in this app upgrade by themselves when they need it. A Trezor does it only on its own.
+            let plain: Vec<u64> = if wallet.holder(address).is_some() {
+                let chains: Vec<_> = wallet.read(|main| main.enabled_chains().iter().map(|chain| chain.id).collect());
+                let plain =
+                    |chain: &u64| wallet.can_upgrade(*chain, address) && !found.iter().any(|(it, _)| it == chain);
+                chains.into_iter().filter(plain).collect()
+            } else {
+                vec![]
+            };
+            let plain = plain.into_iter().map(|chain| Upgrade {
+                id: chain.to_string().into(),
+                name: name(chain),
+                off: true,
+                ..Default::default()
+            });
+            let plain: Vec<_> = plain.collect();
             let upgrade = |(chain, keys): (u64, Option<saf0o_core::ambire::AccountKeys>)| {
                 let (known, keys) = (keys.is_some(), keys.unwrap_or_default());
                 let item = |key: &saf0o_core::ambire::AccountKey| KeyItem {
@@ -362,15 +382,16 @@ fn load_upgrades(ui: &Ui, app: &App) {
                 };
                 Upgrade {
                     id: chain.to_string().into(),
-                    name: wallet
-                        .read(|main| main.chain(chain).map(|chain| chain.name.as_str().into()))
-                        .unwrap_or_default(),
+                    name: name(chain),
+                    off: false,
                     keys: slint::ModelRc::new(keys.active.iter().map(item).collect::<slint::VecModel<_>>()),
                     known,
                     complete: keys.complete,
                 }
             };
-            app.set_upgrades(slint::ModelRc::new(found.into_iter().map(upgrade).collect::<slint::VecModel<_>>()));
+            app.set_upgrades(slint::ModelRc::new(
+                found.into_iter().map(upgrade).chain(plain).collect::<slint::VecModel<_>>(),
+            ));
         });
     });
 }
@@ -489,6 +510,57 @@ fn connect(app: &App, ui: &Ui) {
         let wallet = ui.wallet.clone();
         ui.run(async move { wallet.propose_downgrade(chain, address).await }, |ui, app, id| ui.open_review(app, &id));
     });
+
+    on!(on_upgrade, |ui, app, chain| {
+        let (Ok(address), Ok(chain)) = (app.get_managed().id.parse(), chain.parse()) else { return };
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.propose_upgrade(chain, address).await }, |ui, app, id| ui.open_review(app, &id));
+    });
+
+    on!(on_connect_device, |ui, app, index| {
+        let kind = if index == 0 { hardware::Kind::Ledger } else { hardware::Kind::Trezor };
+        app.set_device(kind.name().into());
+        ui.go(&app, Page::Device);
+        let scheme = ui.wallet.hardware_scheme(kind);
+        let scheme = Scheme::ALL.iter().position(|it| *it == scheme).unwrap_or_default();
+        app.invoke_load_device(scheme as i32, 0);
+    });
+    on!(on_load_device, |ui, app, scheme, start| {
+        let kind = if app.get_device() == "Ledger" { hardware::Kind::Ledger } else { hardware::Kind::Trezor };
+        let (Some(choice), Ok(first)) = (Scheme::ALL.get(scheme as usize).copied(), u32::try_from(start)) else {
+            return;
+        };
+        app.set_device_scheme(scheme);
+        app.set_device_start(start);
+        app.set_device_accounts(Default::default());
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.hardware_accounts(kind, choice, first).await }, |ui, app, found| {
+            let item = |(path, address): (String, Address)| DeviceAccount {
+                path: path.into(),
+                address: address.to_string().into(),
+                short: short(address).into(),
+                known: ui.wallet.holder(address).is_some(),
+            };
+            app.set_device_accounts(slint::ModelRc::new(found.into_iter().map(item).collect::<slint::VecModel<_>>()));
+        });
+    });
+    on!(on_add_device_account, |ui, app, account| {
+        let kind = if app.get_device() == "Ledger" { hardware::Kind::Ledger } else { hardware::Kind::Trezor };
+        let Ok(address) = account.address.parse() else { return };
+        ui.wallet.add_hardware_account(kind, &account.path, address);
+        ui.go(&app, Page::Home);
+    });
+    on!(on_show_on_device, |ui, app| {
+        let Ok(address) = app.get_managed().id.parse() else { return };
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.show_on_device(address).await }, |_, _, ()| {});
+    });
+    on!(on_answer_device, |ui, _app, text, there| ui.wallet.hardware.answer(if there {
+        Passphrase::OnDevice
+    } else {
+        Passphrase::Typed(text.to_string().into())
+    }));
+    on!(on_cancel_device, |ui, _app| ui.wallet.hardware.cancel());
 
     on!(on_generate, |_ui, app| app.set_phrase(Secret::new_phrase().as_str().into()));
     on!(on_generate_key, |_ui, app| app.set_phrase(Secret::new_private_key().as_str().into()));
@@ -652,7 +724,7 @@ fn connect(app: &App, ui: &Ui) {
             }
             match &request.kind {
                 Kind::Operation(_) => wallet.approve_operation(&id, confirmed).await,
-                _ => wallet.approve_signature(&id, confirmed),
+                _ => wallet.approve_signature(&id, confirmed).await,
             }
         };
         // The next request opens by itself. Otherwise the panel goes back to where the user was.
@@ -1441,6 +1513,26 @@ mod pictures {
             )
             .await;
             step("account", Box::new(|_, app| app.invoke_manage(app.get_account()))).await;
+            step(
+                "device",
+                Box::new(|ui, app| {
+                    ui.go(app, Page::Device);
+                    app.set_device("Trezor".into());
+                    app.set_device_scheme(2);
+                    let item = |index: u32| DeviceAccount {
+                        path: Scheme::Standard.path(index).into(),
+                        address: SharedString::new(),
+                        short: short(Address::repeat_byte(index as u8 + 1)).into(),
+                        known: index == 0,
+                    };
+                    app.set_device_accounts(slint::ModelRc::new((0..5).map(item).collect::<slint::VecModel<_>>()));
+                }),
+            )
+            .await;
+            step("device-confirm", Box::new(|_, app| app.set_device_prompt(DevicePrompt::Confirm))).await;
+            step("device-pin", Box::new(|_, app| app.set_device_prompt(DevicePrompt::Pin))).await;
+            step("device-passphrase", Box::new(|_, app| app.set_device_prompt(DevicePrompt::Passphrase))).await;
+            step("device-none", Box::new(|_, app| app.set_device_prompt(DevicePrompt::None))).await;
             step(
                 "network",
                 Box::new(|_, app| {

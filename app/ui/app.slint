@@ -4,8 +4,8 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem } from "pages.slint";
-export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
+    HomePage, AccountsPage, AccountPage, AddPage, DevicePage, DeviceCard, DevicePrompt, DeviceAccount, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem } from "pages.slint";
+export { Page, AddKind, AccountItem, DevicePrompt, DeviceAccount, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
     title: "Saf0o";
@@ -86,6 +86,18 @@ export component App inherits Window {
     callback change-key(string, string, bool);
     callback use-key(string, string);
     callback downgrade(string);
+    callback upgrade(string);
+    in-out property <string> device;
+    in-out property <int> device-scheme;
+    in-out property <int> device-start;
+    in-out property <[DeviceAccount]> device-accounts;
+    in property <DevicePrompt> device-prompt;
+    callback connect-device(int);
+    callback load-device(int, int);
+    callback add-device-account(DeviceAccount);
+    callback show-on-device();
+    callback answer-device(string, bool);
+    callback cancel-device();
     callback generate();
     callback generate-key();
     callback choose-keystore();
@@ -188,13 +200,17 @@ export component App inherits Window {
         if page == Page.account: AccountPage {
             width: 100%; height: 100%; account: root.managed; upgrades: root.upgrades; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } rename(name) => { root.rename(name); } remove => { root.remove(); }
-            next => { root.next-account(root.managed.signer); } change-key(c, k, add) => { root.change-key(c, k, add); } use-key(c, k) => { root.use-key(c, k); } downgrade(chain) => { root.downgrade(chain); }
+            next => { root.next-account(root.managed.signer); } change-key(c, k, add) => { root.change-key(c, k, add); } use-key(c, k) => { root.use-key(c, k); } downgrade(chain) => { root.downgrade(chain); } upgrade(chain) => { root.upgrade(chain); } show-on-device => { root.show-on-device(); }
         }
         if page == Page.add: AddPage {
             width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.next-account(id); }
-            go(page) => { root.navigate(page); } generate => { root.generate(); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.watch(a, n); }
+            go(page) => { root.navigate(page); } generate => { root.generate(); } connect(kind) => { root.connect-device(kind); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.watch(a, n); }
             import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
             generate-key => { root.generate-key(); } choose-keystore => { root.choose-keystore(); } import-keystore(f, o, w, n) => { root.import-keystore(f, o, w, n); }
+        }
+        if page == Page.device: DevicePage {
+            width: 100%; height: 100%; name: root.device; scheme: root.device-scheme; first: root.device-start; accounts: root.device-accounts; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } load(scheme, start) => { root.load-device(scheme, start); } add(account) => { root.add-device-account(account); }
         }
         if page == Page.send: SendPage {
             width: 100%; height: 100%; several => { root.load-sweep(root.sweep-network); root.navigate(Page.sweep); } assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.message; busy: root.busy;
@@ -288,6 +304,14 @@ export component App inherits Window {
         if page == Page.welcome: WelcomePage {
             width: 100%; height: 100%; message: root.message;
             import => { root.import-profile(true); } skip => { root.import-profile(false); }
+        }
+        if device-prompt != DevicePrompt.none: Rectangle {
+            background: #000000b0;
+            TouchArea {}
+            DeviceCard {
+                width: parent.width - 48px; name: root.device; prompt: root.device-prompt;
+                answer(text, there) => { root.answer-device(text, there); } cancel => { root.cancel-device(); }
+            }
         }
         if pairing-code != "": Rectangle {
             background: #000000b0;

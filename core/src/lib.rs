@@ -14,6 +14,7 @@ pub mod contacts;
 pub mod ens;
 pub mod gas;
 pub mod guard;
+pub mod hardware;
 pub mod history;
 pub mod import;
 pub mod insight;

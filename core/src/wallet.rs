@@ -19,6 +19,7 @@ use crate::{
     activity::Seen,
     api::{native_auth::NativeAuth, pairing::Pairing},
     chains::Chains,
+    hardware::Hardware,
     insight::Insights,
     now_ms,
     operation::Token,
@@ -84,6 +85,7 @@ pub struct Wallet {
     pub(crate) offered: Mutex<Option<crate::update::Update>>,
     pub chains: Chains,
     pub signers: Signers,
+    pub hardware: Arc<Hardware>,
     /// API keys of outside services.
     pub secrets: Secrets,
     pub(crate) insights: Insights,
@@ -108,6 +110,7 @@ impl Wallet {
         let store = Store::new(directory)?;
         let stored = store.load()?;
         let fresh = stored.is_none();
+        let events = broadcast::channel(1024).0;
         let wallet = Arc::new(Self {
             folder: directory.into(),
             main: RwLock::new(stored.unwrap_or_default()),
@@ -121,6 +124,7 @@ impl Wallet {
             offered: Mutex::default(),
             chains: Chains::default(),
             signers: Signers::open(directory)?,
+            hardware: Arc::new(Hardware::new(events.clone())),
             secrets: Secrets::open(directory),
             insights: Insights::default(),
             sending: tokio::sync::Mutex::default(),
@@ -128,7 +132,7 @@ impl Wallet {
             allowance_checks: Mutex::default(),
             slow: Mutex::default(),
             visible: AtomicBool::new(false),
-            events: broadcast::channel(1024).0,
+            events,
         });
         // The identity must be on disk before a companion pins it.
         wallet.save()?;
