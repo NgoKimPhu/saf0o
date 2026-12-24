@@ -50,6 +50,7 @@ export component App inherits Window {
     in-out property <AddKind> add-kind;
     in-out property <string> phrase;
     in-out property <string> message;
+    in-out property <string> notice;
     in-out property <bool> busy;
 
     callback navigate(Page);
@@ -105,7 +106,7 @@ export component App inherits Window {
         key-pressed(e) => { if (e.text == Key.Escape) { root.escape(); return accept; } reject }
         if page == Page.home: HomePage {
             width: 100%; height: 100%;
-            account: root.account; assets: root.assets; requests: root.requests; unlocked: root.unlocked;
+            account: root.account; assets: root.assets; requests: root.requests; unlocked: root.unlocked; notice <=> root.notice;
             go(page) => { root.navigate(page); } open(id) => { root.open-review(id); } send(key) => { root.send(key); }
             copy => { root.copy(root.account.id); } lock => { root.lock(); }
         }

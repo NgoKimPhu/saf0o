@@ -55,6 +55,12 @@ async fn main() -> std::io::Result<()> {
                             .err()
                     )
                 }
+                ["downgrade", account] => json!(
+                    runtime
+                        .block_on(wallet.propose_downgrade(1, account.parse().expect("address")))
+                        .map_err(|error| error.message)
+                        .err()
+                ),
                 ["keys", account] => {
                     let keys = runtime.block_on(wallet.account_keys(1, account.parse().expect("address")));
                     json!(keys.ok().flatten().map(|keys| (keys.active.len(), keys.complete)))

@@ -267,6 +267,23 @@ test('adding a key says what it means, and active keys are listed', async () => 
   assert.deepEqual(await wallet.command(`keys ${account}`), [1, true])
 })
 
+test('a key added after the review stops a downgrade', async () => {
+  // The contract keeps its storage: the key would control the account again after the next upgrade.
+  chain.code[account] = DELEGATED
+  chain.code[AMBIRE.toLowerCase()] = (await readFile(path.resolve(import.meta.dirname, 'ambire-code.hex'), 'utf8')).trim()
+  assert.equal(await wallet.command(`downgrade ${account}`), null)
+  assert.equal((await review()).operation.mode, 'Downgrade')
+  const { keccak256, toUtf8Bytes } = electron('ethers')
+  const topics = [keccak256(toUtf8Bytes('LogPrivilegeChanged(address,bytes32)')), '0x' + word('0x' + '33'.repeat(20))]
+  chain.logs = [{ address: account, topics }]
+  chain.privileges['33'.repeat(20)] = 1
+  assert.match(await wallet.command('approve no'), /active keys/)
+  assert.deepEqual(chain.mined, [])
+  chain.privileges = {}
+  assert.equal(await wallet.command('approve no'), null)
+  assert.equal(Transaction.from(chain.mined[0]).authorizationList[0].address, '0x' + '0'.repeat(40))
+})
+
 test('switching to an unconnected account offers to connect it', async () => {
   await wallet.command(`account ${OTHER}`)
   await until(() => wallet.command('requests'), (list) => list.length === 1)

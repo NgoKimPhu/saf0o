@@ -97,6 +97,21 @@ pub fn read(old: &Path) -> io::Result<Import> {
 }
 
 impl Import {
+    /// What the user must import again: the accounts of each unreadable signer file, or else the file's name.
+    pub fn lost_accounts(&self) -> Vec<String> {
+        let accounts = |file: &String| {
+            let id = file.trim_end_matches(".json");
+            let held = self.main.accounts.values().filter(|account| account["signer"] == id);
+            let label = |account: &Value| {
+                let text = |field: &str| account[field].as_str().unwrap_or_default().to_owned();
+                format!("{} {}", text("name"), text("address")).trim().to_owned()
+            };
+            let labels: Vec<String> = held.map(label).collect();
+            if labels.is_empty() { vec![file.clone()] } else { labels }
+        };
+        self.unreadable.iter().flat_map(accounts).collect()
+    }
+
     pub fn signer_count(&self) -> usize {
         self.signers.len()
     }
@@ -217,6 +232,19 @@ mod tests {
         let state = json!({ "os_crypt": { "encrypted_key": BASE64_STANDARD.encode(sealed) } });
         fs::write(old.join("Local State"), state.to_string()).unwrap();
         check(old, &id, &password);
+    }
+
+    #[test]
+    fn keys_that_were_not_copied_are_named_by_their_accounts() {
+        let (old, id, _) = old_profile(VERSION, |_, _| json!({ "damaged": true }));
+        fs::write(old.join("signers/unknown.json"), "{").unwrap();
+        let mut import = read(&old).unwrap();
+        import.main.accounts.insert("0xaa".into(), json!({ "name": "Savings", "address": "0xaa", "signer": id }));
+        import.main.accounts.insert("0xbb".into(), json!({ "name": "Other", "address": "0xbb", "signer": "x" }));
+        let mut lost = import.lost_accounts();
+        lost.sort();
+        assert_eq!(lost, ["Savings 0xaa", "unknown.json"]);
+        fs::remove_dir_all(old).unwrap();
     }
 
     #[test]

@@ -72,6 +72,7 @@ export component HomePage inherits VerticalLayout {
     in property <[AssetItem]> assets;
     in property <[RequestItem]> requests;
     in property <bool> unlocked;
+    in-out property <string> notice;
     callback go(Page);
     callback open(string);
     callback send(string);
@@ -88,6 +89,8 @@ export component HomePage inherits VerticalLayout {
             Action { text: "Copy address"; horizontal-stretch: 1; clicked => { root.copy(); } }
             if unlocked: Action { text: "Lock"; horizontal-stretch: 0; clicked => { root.lock(); } }
         }
+        if notice != "": Notice { text: notice; ink: Theme.danger; }
+        if notice != "": Action { small: true; text: "Close this message"; clicked => { notice = ""; } }
         for request in requests: Pressable {
             label: "Review: " + request.title; height: 58px; border-radius: 8px;
             background: Theme.selected; border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : Theme.accent;

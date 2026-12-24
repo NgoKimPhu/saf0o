@@ -207,6 +207,12 @@ fn load_upgrades(ui: &Ui, app: &App) {
     });
 }
 
+/// Something the home screen shows until the user closes it.
+fn add_notice(app: &App, text: &str) {
+    let old = app.get_notice();
+    app.set_notice(if old.is_empty() { text.into() } else { slint::format!("{old}\n\n{text}") });
+}
+
 fn gwei(text: &str) -> RpcResult<U256> {
     parse_units(text, 9).ok_or_else(|| failed("Enter the fee as a number of gwei"))
 }
@@ -499,7 +505,7 @@ fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path
             Err(error) => {
                 log::error!("no companion connection: {error}");
                 let text = "Browsers cannot connect. Another wallet app uses the port. Close it and start again.";
-                let _ = shared.app.upgrade_in_event_loop(move |app| app.set_message(text.into()));
+                let _ = shared.app.upgrade_in_event_loop(move |app| add_notice(&app, text));
             }
         }
     });
@@ -614,17 +620,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             let result = if copy {
                 import::read(&old).and_then(|import| {
                     import.write(&folder)?;
-                    Ok(import.unreadable.len())
+                    Ok(import.lost_accounts())
                 })
             } else {
-                Ok(0)
+                Ok(vec![])
             };
-            match result.and_then(|unreadable| Ok((unreadable, start(&app, &tray, &handle, &folder)?))) {
-                Ok((unreadable, ui)) => {
+            match result.and_then(|lost| Ok((lost, start(&app, &tray, &handle, &folder)?))) {
+                Ok((lost, ui)) => {
                     ui.go(&app, Page::Home);
                     ui.wallet.set_visible(true);
-                    if unreadable > 0 {
-                        log::error!("{unreadable} signer files were not copied");
+                    if !lost.is_empty() {
+                        let text = "Some keys could not be copied. Import them again with the recovery phrase or \
+                                    private key. Keep the old app until then:";
+                        add_notice(&app, &format!("{text}\n{}", lost.join("\n")));
                     }
                     *focus.borrow_mut() = Some(watch_focus(&ui));
                 }

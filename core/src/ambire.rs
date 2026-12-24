@@ -7,9 +7,10 @@ use serde_json::{Value, json};
 
 use crate::{
     Wallet, abi,
-    operation::{Atomic, Call, Mode, Operation},
+    operation::{Atomic, Call, Mode, Operation, delegate_of},
     rpc::{RpcError, RpcResult, quantity},
     state::Main,
+    tx,
 };
 
 /// Full control. The contract accepts any value but zero.
@@ -163,10 +164,22 @@ impl Wallet {
         Ok(())
     }
 
+    /// The active keys of an account that is about to lose its code. Code that is not Ambire's has none. When the
+    /// node cannot confirm the Ambire code, that is an error: "no keys" would be a guess.
+    pub(crate) async fn keys_before_downgrade(&self, chain: u64, account: Address) -> RpcResult<AccountKeys> {
+        if let Some(keys) = self.account_keys(chain, account).await? {
+            return Ok(keys);
+        }
+        if delegate_of(&self.code(chain, account).await?) == Some(tx::AMBIRE) {
+            return Err(failed("The network could not list the keys of this account. Try again"));
+        }
+        Ok(AccountKeys { active: vec![], complete: true })
+    }
+
     /// Removes the smart account code, so the account is a plain one again. The contract's storage stays, so a
     /// key that is still active would get its power back with the next upgrade. Hence the keys go first.
     pub async fn propose_downgrade(self: &Arc<Self>, chain: u64, account: Address) -> RpcResult<String> {
-        let keys = self.account_keys(chain, account).await?.unwrap_or(AccountKeys { active: vec![], complete: true });
+        let keys = self.keys_before_downgrade(chain, account).await?;
         let mut operation = Operation::new(chain, account, vec![]);
         operation.mode = Mode::Downgrade;
         if !keys.active.is_empty() {

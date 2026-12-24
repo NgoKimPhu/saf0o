@@ -26,6 +26,8 @@ use crate::{
 const MAX_CALLS: usize = 16;
 const MAX_BATCH_BYTES: usize = 128 * 1024;
 const CHECK_TIMEOUT: Duration = Duration::from_secs(15);
+/// Some nodes return the key history only in many small parts.
+const KEY_LIST_TIMEOUT: Duration = Duration::from_secs(60);
 const AUTHORIZATION_GAS: u64 = 25_000;
 /// How long the wallet remembers a nonce it used, in case the node has not seen that transaction yet.
 const NONCE_MEMORY_MS: u64 = 10 * 60 * 1000;
@@ -865,6 +867,17 @@ impl Wallet {
         let (mined, pending) = (count(mined)?, count(pending)?);
         if codes.map_err(|_| unavailable())? != operation.codes {
             return Err(internal("The code of an involved address changed. Nothing was signed. Start again"));
+        }
+        if operation.mode == Mode::Downgrade {
+            // A key may have been added since the review. It would get its power back with the next upgrade.
+            let keys = timeout(KEY_LIST_TIMEOUT, self.keys_before_downgrade(chain, operation.account));
+            let keys = keys.await.map_err(|_| unavailable())??;
+            if !keys.active.is_empty() {
+                return Err(internal("The account has active keys. Nothing was signed. Remove the keys first"));
+            }
+            if !keys.complete && !operation.keys_unknown {
+                return Err(unavailable());
+            }
         }
         let mut operation = operation.clone();
         operation.balance = Some(balance.map_err(|_| unavailable())?);
