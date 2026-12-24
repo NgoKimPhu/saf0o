@@ -81,6 +81,7 @@ pub struct Wallet {
     pub requests: Arc<Queue>,
     /// What the inspector shows.
     pub(crate) inspected: Mutex<Option<crate::requests::Pending>>,
+    pub(crate) offered: Mutex<Option<crate::update::Update>>,
     pub chains: Chains,
     pub signers: Signers,
     /// API keys of outside services.
@@ -117,6 +118,7 @@ impl Wallet {
             native: NativeAuth::default(),
             requests: Arc::default(),
             inspected: Mutex::default(),
+            offered: Mutex::default(),
             chains: Chains::default(),
             signers: Signers::open(directory)?,
             secrets: Secrets::open(directory),

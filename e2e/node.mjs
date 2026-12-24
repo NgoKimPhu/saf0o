@@ -12,7 +12,7 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
+  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0 })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -43,6 +43,7 @@ const answer = (method, params) => {
         const results = calls.map(([to, , data]) => [true, answer(method, [{ to, data }, params[1]])])
         return AbiCoder.defaultAbiCoder().encode(['(bool,bytes)[]'], [results])
       }
+      if (chain.call?.[params[0].to?.toLowerCase()]) return chain.call[params[0].to.toLowerCase()](params[0].data)
       if (['0x0178b8bf', '0x3b3b57de', '0x691f3431'].includes(params[0].data.slice(0, 10))) {
         const node = '0x' + params[0].data.slice(10)
         const address = Object.entries(chain.ens).find(([name]) => namehash(name) === node)?.[1]
@@ -87,6 +88,8 @@ export const listenWeb = async () => {
     const read = () => (body.startsWith('{') ? JSON.parse(body) : body)
     let value = typeof reply === 'function' ? reply(Object.fromEntries(url.searchParams), read()) : reply
     if (value?.httpStatus) [response.statusCode, value] = [value.httpStatus, value.reply]
+    if (value?.location) [response.statusCode, value] = [302, (response.setHeader('location', value.location), null)]
+    if (Buffer.isBuffer(value)) return response.end(value)
     if (value === undefined) response.statusCode = 404
     response.end(JSON.stringify(value ?? null))
   }).listen(0, '127.0.0.1')

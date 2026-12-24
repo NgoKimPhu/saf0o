@@ -20,8 +20,9 @@ tests, then tick the item.
 - [x] Contacts: import and export a file (`main/addressBook/files.ts`)
 - [x] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
 - [x] ENS names in Send, contacts, watched accounts and reviews (`main/nebula`, `resolveEnsName`)
-- [ ] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). After the outbound allowlist
-- [ ] ENS names with other letters than a-z (ENSIP-15 tables). Refused with a message now
+- [x] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). Tried with real servers. Only for a name
+      the user types: reviews never ask such a server, because a stranger could learn who looks at their address
+- [x] ENS names with other letters than a-z: `core/src/names.rs`, tables from `scripts/name-tables.mjs`
 - [x] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
       keeps its tray icon private (`main/notifications`, `transactionNotifications`)
 - [x] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`).
@@ -69,14 +70,16 @@ tests, then tick the item.
 - [ ] Gas price in the menu bar (`menubarGasPrice`, macOS only)
 - Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
 - [x] Tell the user when another app holds the shortcut
-- [ ] Updater: a signed manifest and a download (`main/updater`). The Electron one is broken, so design it new
+- [x] Updater: `core/src/update.rs`, `scripts/release.sh`. It reads the releases of `NgoKimPhu/saf0o`. It stays off until the
+      owner makes a key and builds with it: one command, stated in the script
 - [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
 
 ## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
 - [x] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
       untouched until the owner says otherwise. Show the user only what could not be read
 - [ ] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working
-- [ ] Every old setting is either used or listed here as dropped. Compare with `main/store/state/index.ts`, line by line
+- [x] Every old setting is either used or listed here as dropped (compared with `main/store/state/index.ts`). Dropped, besides
+      the ones above: `mute.*` (dialogs that do not exist here), `lattice*`. `ledger.*`, `trezor.*`, `hardwareDerivation`: section 2
 
 The switch itself (replace the install, delete Electron) waits for the owner.
 

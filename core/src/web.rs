@@ -41,6 +41,8 @@ pub struct Ask<'a> {
     pub body: Option<String>,
     pub limit: usize,
     pub timeout: Duration,
+    /// A host the owner of an ENS name chose. See `is_public`.
+    pub gateway: bool,
 }
 
 impl<'a> Ask<'a> {
@@ -48,7 +50,7 @@ impl<'a> Ask<'a> {
     pub fn get(url: &str) -> Result<Self, Problem> {
         let url = Url::parse(url).map_err(|_| Problem::Forbidden)?;
         let timeout = Duration::from_secs(10);
-        Ok(Self { method: Method::GET, url, headers: &[], body: None, limit: 1024 * 1024, timeout })
+        Ok(Self { method: Method::GET, url, headers: &[], body: None, limit: 1024 * 1024, timeout, gateway: false })
     }
 
     pub fn limit(mut self, bytes: usize) -> Self {
@@ -61,9 +63,13 @@ impl<'a> Ask<'a> {
         self
     }
 
-    /// Errors never contain the URL: it can hold a key or an address.
     pub async fn bytes(self) -> Result<(StatusCode, Vec<u8>), Problem> {
-        if !allowed(&self.url) {
+        self.follow().await.map(|(status, _, bytes)| (status, bytes))
+    }
+
+    /// Also gives the address the server sends us to. Errors never contain the URL: it can hold a key or an address.
+    pub async fn follow(self) -> Result<(StatusCode, Option<String>, Vec<u8>), Problem> {
+        if !(allowed(&self.url) || self.gateway && is_public(&self.url)) {
             log::error!("a request to an unlisted host was stopped");
             return Err(Problem::Forbidden);
         }
@@ -81,13 +87,14 @@ impl<'a> Ask<'a> {
         }
         let mut response = request.send().await.map_err(|_| Problem::Failed)?;
         let (status, mut bytes) = (response.status(), Vec::new());
+        let next = response.headers().get("location").and_then(|next| next.to_str().ok()).map(str::to_owned);
         while let Some(chunk) = response.chunk().await.map_err(|_| Problem::Failed)? {
             if bytes.len() + chunk.len() > self.limit {
                 return Err(Problem::TooLarge);
             }
             bytes.extend_from_slice(&chunk);
         }
-        Ok((status, bytes))
+        Ok((status, next, bytes))
     }
 
     pub async fn json(self) -> Result<Value, Problem> {
@@ -112,6 +119,17 @@ fn allowed(url: &Url) -> bool {
     url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(|host| HOSTS.contains(&host))
 }
 
+/// A named host on the internet, and never this computer or its network. Only for a name the user typed: the host
+/// learns the user's IP address and the name.
+fn is_public(url: &Url) -> bool {
+    let local = |host: &str| ["localhost", "local", "internal", "lan", "home", "arpa"].contains(&host);
+    url.scheme() == "https"
+        && url.port().is_none()
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.domain().is_some_and(|host| host.rsplit_once('.').is_some_and(|(_, end)| !end.is_empty() && !local(end)))
+}
+
 /// Never follows a redirect: it could lead to any host.
 #[expect(clippy::disallowed_methods, reason = "the one place that makes HTTP clients")]
 pub(crate) fn client(timeout: Duration) -> Option<Client> {
@@ -121,6 +139,25 @@ pub(crate) fn client(timeout: Duration) -> Option<Client> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_name_cannot_send_requests_into_the_users_network() {
+        let ok = |url: &str| is_public(&Url::parse(url).unwrap());
+        assert!(ok("https://api.coinbase.com/api/v1/domain/resolver/resolveDomain/0x/0x"));
+        for bad in [
+            "http://gateway.example/",
+            "https://127.0.0.1/",
+            "https://2130706433/",
+            "https://[::1]/",
+            "https://localhost/",
+            "https://router.lan/",
+            "https://printer/",
+            "https://gateway.example:8443/",
+            "https://user@gateway.example/",
+        ] {
+            assert!(!ok(bad), "{bad}");
+        }
+    }
 
     #[test]
     fn only_listed_hosts_can_be_reached() {

@@ -929,6 +929,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     if app.get_page() == Page::Publish {
         app.set_publications(model(wallet.publications().iter().map(|job| publication(&main, job))));
     }
+    app.set_update(wallet.offered_update().map(|update| update.version).unwrap_or_default().into());
     app.set_activity(model(activities(&main, &selected, app.get_activity_filter())));
     if app.get_page() == Page::Record {
         app.set_record(model(record_lines(&main, &app.get_record_id())));

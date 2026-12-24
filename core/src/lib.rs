@@ -20,6 +20,7 @@ pub mod insight;
 pub mod keys;
 pub mod lock;
 pub mod message;
+mod names;
 pub mod networks;
 pub mod operation;
 pub mod origin;
@@ -36,6 +37,7 @@ pub mod state;
 pub mod tools;
 pub mod tx;
 pub mod typed_data;
+pub mod update;
 pub mod wallet;
 pub mod web;
 

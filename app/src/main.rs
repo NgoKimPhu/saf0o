@@ -35,7 +35,7 @@ use saf0o_core::{
     requests::Kind,
     rpc::{RpcError, RpcResult},
     state::{Main, write_private},
-    tools,
+    tools, update,
     wallet::Event,
 };
 use serde_json::{Value, json};
@@ -57,6 +57,7 @@ struct Ui {
 
 /// Start the app again after it ended, for a restored profile.
 static RESTART: AtomicBool = AtomicBool::new(false);
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn shown_network(form: networks::Form) -> NetworkForm {
     NetworkForm {
@@ -762,6 +763,36 @@ fn connect(app: &App, ui: &Ui) {
         app.set_limits(Limits { block: true, ..Limits::default() });
         app.set_message("The limits are removed".into());
     });
+    on!(on_check_update, |ui, app| {
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.check_update(VERSION, true).await }, |ui, app, found| match found {
+            Some(_) => ui.go(app, Page::Home),
+            None => app.set_version(slint::format!("Version {VERSION} is the newest")),
+        });
+        app.set_version(slint::format!("Version {VERSION}"));
+    });
+    on!(on_skip_update, |ui, _app| ui.wallet.skip_update());
+    on!(on_install_update, |ui, _app| {
+        let wallet = ui.wallet.clone();
+        let work = async move { wallet.install_update(std::env::current_exe().map_err(file_error)?).await };
+        ui.run(work, |_, _, ()| {
+            RESTART.store(true, Ordering::Relaxed);
+            let _ = slint::quit_event_loop();
+        });
+    });
+    let wallet = ui.wallet.clone();
+    ui.runtime.spawn(async move {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        if let Ok(program) = std::env::current_exe() {
+            update::clean(&program);
+        }
+        loop {
+            if let Err(error) = wallet.check_update(VERSION, false).await {
+                log::warn!("{}", error.message);
+            }
+            tokio::time::sleep(Duration::from_secs(3600)).await;
+        }
+    });
     on!(on_inspect, |ui, _app, text, index, to| {
         let (Some(chain), wallet) = (ui.chain_at(index), ui.wallet.clone()) else { return };
         let work = async move {
@@ -1166,6 +1197,8 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    // Asked now: on Linux the answer follows the file when an update renames it.
+    let program = std::env::current_exe()?;
     let mut arguments = std::env::args_os().skip(1);
     let folder = arguments.next().map_or_else(|| platform::profile("saf0o-native"), PathBuf::from);
     let old = arguments.next().map_or_else(|| platform::profile("saf0o"), PathBuf::from);
@@ -1184,7 +1217,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = App::new()?;
     let tray = Tray::new()?;
     app.set_panel(cfg!(windows));
-    app.set_version(concat!("Version ", env!("CARGO_PKG_VERSION")).into());
+    app.set_version(slint::format!("Version {VERSION}"));
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
     }
@@ -1247,7 +1280,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     slint::run_event_loop_until_quit()?;
     if RESTART.load(Ordering::Relaxed) {
         drop(lock);
-        std::process::Command::new(std::env::current_exe()?).args(std::env::args_os().skip(1)).spawn()?;
+        std::process::Command::new(program).args(std::env::args_os().skip(1)).spawn()?;
     }
     Ok(())
 }
@@ -1386,6 +1419,14 @@ mod pictures {
             .await;
             let pasted = format!("0xa9059cbb{:0>64}{:064x}", "11".repeat(20), 250_000_000);
             let _ = ui.wallet.inspect(&pasted, 1, Some(usdc)).await;
+            step(
+                "update",
+                Box::new(|ui, app| {
+                    ui.wallet.pretend_update("0.3.0");
+                    ui.go(app, Page::Home);
+                }),
+            )
+            .await;
             step("inspect-result", Box::new(|ui, app| ui.go(app, Page::Inspect))).await;
             step(
                 "publish-file",

@@ -165,6 +165,17 @@ async fn main() -> std::io::Result<()> {
                     let publish = wallet.publish_source(&form, &source);
                     json!(runtime.block_on(publish).map_err(|error| error.message).err())
                 }
+                ["check-update", current, asked] => {
+                    let found = runtime.block_on(wallet.check_update(current, asked == "asked"));
+                    json!(found.map(|update| update.map(|update| update.version)).map_err(|error| error.message))
+                }
+                ["skip-update"] => {
+                    wallet.skip_update();
+                    json!(null)
+                }
+                ["install-update", program] => {
+                    json!(runtime.block_on(wallet.install_update(program.into())).map_err(|error| error.message).err())
+                }
                 ["publications"] => {
                     runtime.block_on(wallet.refresh_publications());
                     json!(wallet.publications())

@@ -91,6 +91,11 @@ export component HomePage inherits VerticalLayout {
     in property <[RequestItem]> requests;
     in property <bool> unlocked;
     in-out property <string> notice;
+    in property <string> update;
+    in property <bool> busy;
+    in property <string> message;
+    callback install();
+    callback skip();
     callback go(Page);
     callback open(string);
     callback send(string);
@@ -106,6 +111,12 @@ export component HomePage inherits VerticalLayout {
             Action { text: "Send"; primary: true; enabled: account.can-sign; horizontal-stretch: 1; clicked => { root.send(""); } }
             Action { text: "Copy address"; horizontal-stretch: 1; clicked => { root.copy(); } }
             if unlocked: Action { text: "Lock"; horizontal-stretch: 0; clicked => { root.lock(); } }
+        }
+        if update != "": Notice { text: message != "" ? message : "Version " + update + " is ready. The wallet starts again to install it, and your accounts lock."; ink: message != "" ? Theme.danger : Theme.text; }
+        if update != "": HorizontalLayout {
+            spacing: 10px;
+            Action { small: true; text: busy ? "Installing…" : "Install"; enabled: !busy; horizontal-stretch: 1; clicked => { root.install(); } }
+            Action { small: true; text: "Skip this version"; enabled: !busy; horizontal-stretch: 1; clicked => { root.skip(); } }
         }
         if notice != "": Notice { text: notice; ink: Theme.danger; }
         if notice != "": Action { small: true; text: "Close this message"; clicked => { notice = ""; } }
@@ -852,6 +863,7 @@ export component SettingsPage inherits VerticalLayout {
     callback set-transparency(int);
     callback set-shortcut(bool, int, string);
     callback set-key(string, string);
+    callback check-update();
     Rectangle { height: 60px; Label { x: 20px; text: "Settings"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
     ScrollView {
         vertical-stretch: 1;
@@ -894,7 +906,7 @@ export component SettingsPage inherits VerticalLayout {
             Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
             if settings.etherscan: KeyField { label: "Etherscan API key"; saved: settings.etherscan-key; save(key) => { root.set-key("etherscan", key); } }
             KeyField { label: "dRPC API keys, to preview results"; saved: settings.drpc-key; save(key) => { root.set-key("drpc", key); } }
-            Muted { text: version; }
+            HorizontalLayout { Muted { text: version; horizontal-stretch: 1; vertical-alignment: center; } Action { small: true; text: "Check for updates"; horizontal-stretch: 0; clicked => { root.check-update(); } } }
         }
     }
     Tabs { page: Page.settings; go(page) => { root.go(page); } }

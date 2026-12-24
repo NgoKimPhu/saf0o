@@ -11,7 +11,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { chain, electron, listen, listenWeb, pointAt, reset, until, web, word } from './node.mjs'
 
 const WebSocket = electron('ws')
-const { Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
+const { AbiCoder, Interface, dnsEncode, Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
 
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
 const PASSWORD = 'correct-horse'
@@ -363,6 +363,44 @@ test('an ENS name counts only when it points back to the address', async () => {
   chain.ens['famous.eth'] = TOKEN
   chain.reverse = { [OTHER]: 'famous.eth' }
   assert.deepEqual(await names(), {})
+})
+
+test('a name below another one is asked at the server its owner chose, but never for a stranger', async () => {
+  const coder = AbiCoder.defaultAbiCoder()
+  const resolver = '0x' + '0'.repeat(39) + '1'
+  const lookup = new Interface(['error OffchainLookup(address, string[], bytes, bytes4, bytes)', 'function resolve(bytes, bytes)'])
+  const answered = coder.encode(['bytes'], [coder.encode(['address'], [OTHER])])
+  chain.ens = { 'base.eth': TOKEN }
+  chain.call = {
+    [resolver]: (data) => {
+      if (data.startsWith('0x01ffc9a7')) return '0x' + word(1)
+      // The callback gets the server's answer and what the contract wanted to remember.
+      if (data.startsWith('0x11223344')) {
+        assert.deepEqual([...coder.decode(['bytes', 'bytes'], '0x' + data.slice(10))], ['0xbeef', '0x77'])
+        return answered
+      }
+      const [name] = lookup.decodeFunctionData('resolve', data)
+      assert.equal(name, dnsEncode('jesse.base.eth'))
+      throw { code: 3, message: 'execution reverted', data: lookup.encodeErrorResult('OffchainLookup', [resolver, ['https://10.0.0.1/{data}', 'https://gateway.example/{sender}/{data}.json'], '0xabcd', '0x11223344', '0x77']) }
+    }
+  }
+  web.replies = { [`gateway.example/${resolver}/0xabcd.json`]: { data: '0xbeef' } }
+  const asked = () => web.asked.filter(({ place }) => place.startsWith('gateway') || place.startsWith('10.'))
+  web.asked.length = 0
+  assert.equal(await wallet.command('resolve Jesse.base.eth'), OTHER)
+  assert.equal(asked().length, 1, 'an address in the own network is never asked')
+
+  chain.call[resolver] = (data) => {
+    if (data.startsWith('0x01ffc9a7')) return '0x' + word(1)
+    throw { code: 3, message: 'execution reverted' }
+  }
+  assert.match(await wallet.command('resolve nobody.base.eth'), /no address/)
+
+  chain.reverse = { [OTHER]: 'jesse.base.eth' }
+  request('eth_sendTransaction', [{ to: OTHER, value: '0x1' }])
+  const { operation } = await review()
+  await wallet.command('decline')
+  assert.deepEqual([operation.names, asked().length], [{}, 1])
 })
 
 test('switching to an unconnected account offers to connect it', async () => {

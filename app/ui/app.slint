@@ -44,6 +44,10 @@ export component App inherits Window {
     in property <[EndpointItem]> endpoints;
     in property <bool> unlocked;
     in property <string> version;
+    in property <string> update;
+    callback install-update();
+    callback skip-update();
+    callback check-update();
     in property <Settings> settings;
     in property <string> pairing-code;
     in property <string> pairing-name;
@@ -173,6 +177,7 @@ export component App inherits Window {
         if page == Page.home: HomePage {
             width: 100%; height: 100%;
             account: root.account; assets: root.assets; requests: root.requests; unlocked: root.unlocked; notice <=> root.notice;
+            update: root.update; busy: root.busy; message: root.message; install => { root.install-update(); } skip => { root.skip-update(); }
             go(page) => { root.navigate(page); } open(id) => { root.open-review(id); } send(key) => { root.send(key); }
             copy => { root.copy(root.account.id); } lock => { root.lock(); }
         }
@@ -246,7 +251,7 @@ export component App inherits Window {
             publish(index, address, contract, compiler, arguments, etherscan) => { root.publish(index, address, contract, compiler, arguments, etherscan); }
         }
         if page == Page.settings: SettingsPage {
-            width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message;
+            width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message; check-update => { root.check-update(); }
             networks: root.network-names.length + " on";
             go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-flag(name, on) => { root.set-flag(name, on); } set-left(on) => { root.set-left(on); }
             set-scale(i) => { root.set-scale(i); } set-transparency(i) => { root.set-transparency(i); } set-shortcut(on, keys, key) => { root.set-shortcut(on, keys, key); } set-key(name, value) => { root.set-key(name, value); }

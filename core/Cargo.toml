@@ -12,6 +12,7 @@ aes = "0.9"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 httparse = "1"
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 log = "0.4"
 p256 = { version = "0.14", features = ["ecdsa"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }

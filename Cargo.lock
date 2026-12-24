@@ -5532,6 +5532,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.4",
  "httparse",
+ "icu_normalizer",
  "log",
  "p256",
  "reqwest",
@@ -5552,7 +5553,7 @@ dependencies = [
 
 [[package]]
 name = "saf0o-native"
-version = "0.0.0"
+version = "0.2.0"
 dependencies = [
  "alloy-primitives",
  "log",
