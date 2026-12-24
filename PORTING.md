@@ -1,0 +1,76 @@
+# What is left to port
+
+Owner's decisions, 2026-12-24: port **all** features, and add Ledger and Trezor (there is no device here, so test against
+recorded exchanges or an emulator and say that no real device was used). Still dropped, by an earlier decision: Lattice and
+embedded dapp windows. Unlisted things in `../saf0o` count too: the list comes from its folders and store keys, not from a
+line-by-line read. Paths are in `../saf0o`. Read the source and its entry in `PATCHES.md` first, carry security rules over as
+tests, then tick the item.
+
+## 0. Defects in what exists, found by reading the code. Fix first
+- [ ] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
+- [ ] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
+- [ ] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
+- [ ] Never tried on Windows: the whole app. See "Known limits" in `NOTES.md`. Also measure RAM and hidden idle CPU there
+      (limits: 60 MB, 0.1 % of a core). macOS showed 0.3 % with the window open, 20 to 60 s after the start.
+
+## 1. Daily use
+- [ ] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)
+- [ ] Contacts: add, edit, delete, save a contract from a review (`main/addressBook`, `app/dash/AddressBook`)
+- [ ] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
+- [ ] ENS names in Send and in reviews (`main/nebula`, `resolveEnsName`, `app/tray/Account/Requests/Ens`)
+- [ ] Desktop notifications for finished transactions (`main/notifications`, `transactionNotifications`)
+- [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
+- [ ] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
+- [ ] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`, `main/inspector`)
+- [ ] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
+- [ ] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
+
+## 2. Hardware wallets
+- [ ] Ledger over USB: accounts, derivation paths, all signature types (`main/signers/ledger`, `hardwareDerivation`)
+- [ ] Trezor: pairing, PIN, passphrase, typed data, EIP-7702 on firmware 2.12.5+ (`main/signers/trezor`)
+- [ ] Show an address on the device (`verifyAddress`)
+- Pass check: signed bytes equal the Electron app's for the same request. New crates need a scan first (rule in `NOTES.md`).
+
+## 3. Accounts and protection
+- [ ] Import a keystore file, create a single key (`createFromKeystore`, `generatedWallet.js`)
+- [ ] Password strength rule: at least 8, confirm below 12 characters or digits only
+- [ ] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`)
+- [ ] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`)
+- [ ] App details, per-app chain, muted warnings (`app/dash/Dapps/DappDetails`, `mute`)
+- [ ] Outbound allowlist (`main/egress`)
+- [ ] The sweep, and contract-account signature checks (`main/provider/managedSweep.ts`, `main/signatures/erc1271.ts`)
+
+## 4. Networks and tokens
+- [ ] Add a network by hand, look one up on chainlist.org, edit, delete (`app/dash/Chains`, `main/chains`)
+- [ ] Token management: custom list, hide, import from Alchemy (`app/dash/Tokens`, `main/tokenImport`)
+- [ ] Simulation through dRPC when the node cannot simulate (`main/transaction/simulation.ts`, `simulationRpcKeys`)
+- [ ] Gas price prediction on chains without a fee market (`PATCHES.md` entry 18)
+- [ ] Collectibles (`app/tray/Account/Inventory`; check first whether it still does something)
+
+## 5. Tools
+- [ ] Deploy a contract (`main/deployment`, `app/dash/Deployment`)
+- [ ] Contract verification (`main/contractVerification`, `app/dash/ContractVerification`)
+- [ ] Transaction and calldata inspector (`main/inspector`, `app/dash/Inspector`)
+- [ ] Command palette (`app/dash/Command`)
+- [ ] Local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`, `nativePairing.ts`)
+
+## 6. App shell
+- [ ] Settings: change the shortcut, start at login, lock on close, interface scale, window transparency, color theme, gas price in
+      the menu bar (`shortcuts`, `launch`, `accountCloseLock`, `interfaceScale`, `windowTransparency`, `colorway`, `menubarGasPrice`)
+- [ ] Tell the user when another app holds the shortcut
+- [ ] Updater: a signed manifest and a download (`main/updater`). The Electron one is broken, so design it new
+- [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
+
+Phase 5 (two weeks side by side, replace the install, delete Electron) waits for the owner.
+
+## Working notes
+- Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
+- Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
+- Full check: `cargo clippy --workspace --all-targets`, `cargo test --workspace`, then `cargo build --workspace`,
+  `cargo build -p saf0o-core --example headless` and `node --test --test-concurrency=3 e2e/*.test.mjs`.
+- Windows release: `cargo build --release -p saf0o-native --target x86_64-pc-windows-gnu`, about 2 min. Copy the exe to
+  `/mnt/c/Users/phu/Saf0o-native/`. Its profile is `%APPDATA%\\saf0o-native`.
+- On 2026-12-24 WSL could not start Windows programs ("UtilAcceptVsock ... accept4 failed 110"). Do not run `wsl --shutdown`:
+  other sessions run here. Ask the owner.
+- macOS CI: `gh workflow run macos.yml`. Minutes count ten times, so run it only for macOS changes.
+- Callbacks from the window run outside tokio. The `on!` macro in `app/src/main.rs` enters the runtime; keep it that way.

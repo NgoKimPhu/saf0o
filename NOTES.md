@@ -1,5 +1,7 @@
 # saf0o-native
 
+Start here, then `PORTING.md` for what to do next.
+
 Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/plans/native-migration.md`.
 
 ## Layout
@@ -31,12 +33,7 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 - Endpoints are retried from the first one after all of them failed.
 
 ## Not ported
-- Ledger and Trezor signing. Such accounts are imported but only watched.
-- The local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`), dapp guardrails.
-- Contract verification, contract deployment from a file, the allowance overview, editing contacts (imported ones work in Send
-  and in reviews), ENS names, token import from Alchemy, chainlist lookup, dRPC simulation, the updater, start at login.
-- The outbound allowlist. The hosts are fixed in the code, but nothing stops a compromised crate.
-- Lattice and embedded dapp windows (owner's decision).
+See `PORTING.md`: the ordered checklist.
 
 ## Known limits
 - macOS: a normal window, no global shortcut, and keys are cleared within 5 s after waking up, not before the sleep.
