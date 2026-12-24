@@ -70,6 +70,21 @@ async fn main() -> std::io::Result<()> {
                     let found = runtime.block_on(wallet.resolve_name(name));
                     json!(found.map_or_else(|error| error.message, |address| format!("{address:?}").to_lowercase()))
                 }
+                ["check-again"] => {
+                    let id = first().map(|request| request.id).unwrap_or_default();
+                    json!(runtime.block_on(wallet.check_again(&id)).map_err(|error| error.message).err())
+                }
+                ["separately"] => {
+                    let id = first().map(|request| request.id).unwrap_or_default();
+                    json!(runtime.block_on(wallet.run_separately(&id)).map_err(|error| error.message).err())
+                }
+                ["limit", call, amount] => {
+                    let id = first().map(|request| request.id).unwrap_or_default();
+                    let (call, amount) = (call.parse().expect("index"), amount.parse().expect("amount"));
+                    json!(
+                        runtime.block_on(wallet.limit_approval(&id, call, amount)).map_err(|error| error.message).err()
+                    )
+                }
                 ["downgrade", account] => json!(
                     runtime
                         .block_on(wallet.propose_downgrade(1, account.parse().expect("address")))

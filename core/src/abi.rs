@@ -119,6 +119,19 @@ impl Action {
     }
 }
 
+/// The same approval with another amount. `None` when the call is no approval, or the amount does not fit.
+pub fn with_amount(call: &Call, amount: U256) -> Option<Bytes> {
+    let Some(Action::Approve { permit2, .. }) = Action::decode(call) else { return None };
+    // approve(spender, amount), or Permit2's approve(token, spender, uint160 amount, expiration).
+    let start = if permit2 { 4 + 64 } else { 4 + 32 };
+    if permit2 && amount >> 160 != U256::ZERO {
+        return None;
+    }
+    let mut data = call.data.to_vec();
+    data.get_mut(start..start + 32)?.copy_from_slice(&amount.to_be_bytes::<32>());
+    Some(data.into())
+}
+
 /// Amounts this large are "everything", however the token counts.
 pub fn is_unlimited(amount: U256) -> bool {
     amount >= U256::from(1) << 159
@@ -201,6 +214,22 @@ mod tests {
         // Only the real Permit2 contract gives this call its meaning.
         let permit = encode(hex!("87517c45"), &[token.into_word(), other.into_word(), word(U256::MAX), B256::ZERO]);
         assert_eq!(Action::decode(&call(permit)), None);
+    }
+
+    #[test]
+    fn a_changed_approval_differs_only_in_its_amount() {
+        let [token, spender] = [1, 2].map(Address::repeat_byte);
+        let call = |to, data| Call { to: Some(to), value: U256::ZERO, data };
+        let plain = call(token, encode(hex!("095ea7b3"), &[spender.into_word(), word(U256::MAX)]));
+        let changed = call(token, with_amount(&plain, U256::from(5)).unwrap());
+        let expected = Action::Approve { token, spender, amount: U256::from(5), permit2: false };
+        assert_eq!(Action::decode(&changed), Some(expected));
+        let words = [token.into_word(), spender.into_word(), word(U256::from(9)), word(U256::from(77))];
+        let permit = call(PERMIT2, encode(hex!("87517c45"), &words));
+        let changed = with_amount(&permit, U256::from(5)).unwrap();
+        assert_eq!((&changed[..68], &changed[100..]), (&permit.data[..68], &permit.data[100..]));
+        assert_eq!(with_amount(&permit, U256::MAX), None, "the contract would cut it");
+        assert_eq!(with_amount(&call(token, encode(hex!("a9059cbb"), &words[..2])), U256::from(5)), None);
     }
 
     #[test]

@@ -131,6 +131,14 @@ fn failed(message: &str) -> RpcError {
     RpcError::new(-32000, message)
 }
 
+/// Whether a password is easy to guess offline. The user can take it anyway, but must say so.
+pub fn is_weak(password: &str) -> bool {
+    let length = password.chars().count();
+    let digits = password.chars().all(|c| c.is_ascii_digit());
+    let distinct = password.chars().collect::<std::collections::HashSet<_>>().len();
+    length < 12 || digits || distinct < 5
+}
+
 impl Signers {
     /// Files that cannot be read are skipped and left alone; the others stay usable.
     pub fn open(profile: &Path) -> io::Result<Self> {

@@ -19,6 +19,7 @@ use saf0o_core::{
     api::server,
     assets::{Holding, parse_units, transfer},
     gas::Fees,
+    history::State,
     import,
     keys::Secret,
     operation::Operation,
@@ -160,13 +161,52 @@ impl Ui {
     fn show(&self) {
         let Some(app) = self.app.upgrade() else { return };
         view::refresh(&app, &self.wallet);
-        place(&app);
+        self.place(&app);
         if let Err(error) = app.show() {
             log::error!("could not show the window: {error}");
         }
         // Before the first show the scale of the display is not known.
-        place(&app);
+        self.place(&app);
         self.wallet.set_visible(true);
+    }
+
+    /// Puts the panel at the edge of the screen, in the size and transparency the user chose.
+    fn place(&self, app: &App) {
+        let setting = |name: &str| self.wallet.read(|main| main.rest.get(name).and_then(Value::as_f64));
+        place(app, setting("interfaceScale").filter(|scale| view::SCALES.contains(scale)).unwrap_or(1.0) as f32);
+        platform::set_transparency(setting("windowTransparency").unwrap_or_default() as u8);
+    }
+
+    /// Whether the stored shortcut works now. It does when it is turned off.
+    fn use_shortcut(&self) -> bool {
+        let shared = self.clone();
+        platform::use_shortcut(&view::shortcut(&self.wallet), move || {
+            let toggled = shared.clone();
+            let _ = shared.app.upgrade_in_event_loop(move |_| toggled.toggle());
+        })
+    }
+
+    /// Tells the user what became of a transaction while the wallet was hidden. Without amounts and addresses:
+    /// others can see the screen.
+    fn notify(&self, event: &Event) {
+        let on = self.wallet.read(|main| main.rest.get("transactionNotifications").is_none_or(|on| on != false));
+        let (Event::Finished(id) | Event::Slow(id)) = event else { return };
+        let Some(record) = self.wallet.record(id).filter(|_| on) else { return };
+        let text = match record.state {
+            State::Pending => "A transaction is still pending",
+            State::Confirmed => "A transaction is done",
+            State::Failed => "A transaction failed",
+            State::Replaced => "A transaction was replaced",
+            State::Lost => "A transaction was not sent",
+        };
+        let shared = self.clone();
+        platform::notify(text, move || {
+            let opened = shared.clone();
+            let _ = shared.app.upgrade_in_event_loop(move |app| {
+                opened.go(&app, Page::Activity);
+                opened.show();
+            });
+        });
     }
 
     fn hide(&self) {
@@ -186,13 +226,34 @@ impl Ui {
     }
 }
 
-/// Puts the panel at the edge of the screen. Elsewhere than on Windows it is a normal window.
-fn place(app: &App) {
+/// The scale of the display, before the user's own size is added.
+fn display_scale(app: &App, size: f32) -> f32 {
+    thread_local!(static APPLIED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 1.0)) });
+    let now = app.window().scale_factor();
+    let (applied, display) = APPLIED.get();
+    // Another value than ours comes from the system, for example after a move to another display.
+    let display = if (now - applied).abs() < 0.001 { display } else { now };
+    APPLIED.set((display * size, display));
+    display
+}
+
+/// Elsewhere than on Windows it is a normal window, so only the size of its contents changes.
+fn place(app: &App, size: f32) {
+    let scale = display_scale(app, size) * size;
+    let (window, before) = (app.window(), app.window().scale_factor());
+    if (scale - before).abs() > 0.001 {
+        use slint::platform::WindowEvent;
+        let size = window.size();
+        window.dispatch_event(WindowEvent::ScaleFactorChanged { scale_factor: scale });
+        // The renderer draws into a buffer of the old size until the system resized the window.
+        window.dispatch_event(WindowEvent::Resized { size: size.to_logical(scale) });
+        let grow = |side: u32| (side as f32 * scale / before) as u32;
+        window.set_size(PhysicalSize::new(grow(size.width), grow(size.height)));
+    }
     let Some(area) = platform::work_area() else { return };
-    let scale = app.window().scale_factor();
     let width = ((WIDTH * scale) as i32).min(area.width);
     let height = ((HEIGHT * scale) as i32).min(area.height - (2.0 * MARGIN * scale) as i32);
-    let x = if app.get_left() { area.x } else { area.x + area.width - width };
+    let x = if app.get_settings().left { area.x } else { area.x + area.width - width };
     app.window().set_size(PhysicalSize::new(width as u32, height as u32));
     app.window().set_position(PhysicalPosition::new(x, area.y + (area.height - height) / 2));
 }
@@ -305,7 +366,6 @@ fn connect(app: &App, ui: &Ui) {
         }
         ui.go(&app, app.get_contact_back());
     });
-    on!(on_set_remember, |ui, app, on| ui.wallet.set_remember_recipients(on));
     on!(on_escape, |ui, app| if app.get_page() == Page::Home { ui.hide() } else { ui.go(&app, Page::Home) });
     on!(on_open_review, |ui, app, id| ui.open_review(&app, &id));
     on!(on_link, |_ui, app, url| platform::open_link(&url));
@@ -498,11 +558,55 @@ fn connect(app: &App, ui: &Ui) {
         let value = view::AUTO_LOCK[index.clamp(0, 5) as usize];
         ui.wallet.set_setting("hotSignerAutoLock", value.parse::<u64>().map_or(json!(value), Value::from));
     });
-    on!(on_set_auto_hide, |ui, app, on| ui.wallet.set_setting("autohide", on.into()));
+    on!(on_set_flag, |ui, app, name, on| match name.as_str() {
+        "rememberRecentRecipients" => ui.wallet.set_remember_recipients(on),
+        "launch" => match platform::start_with_computer(on) {
+            Ok(()) => ui.wallet.set_setting("launch", on.into()),
+            Err(error) => app.set_message(slint::format!("Could not change this: {error}")),
+        },
+        name => ui.wallet.set_setting(name, on.into()),
+    });
+    on!(on_set_scale, |ui, app, index| {
+        ui.wallet.set_setting("interfaceScale", json!(view::SCALES[index.clamp(0, 2) as usize]));
+        ui.place(&app);
+    });
+    on!(on_set_transparency, |ui, app, index| {
+        ui.wallet.set_setting("windowTransparency", view::TRANSPARENCY[index.clamp(0, 3) as usize].into());
+        ui.place(&app);
+    });
+    on!(on_set_shortcut, |ui, app, on, keys, key| {
+        let modifiers = view::SHORTCUT_KEYS[keys.clamp(0, 4) as usize];
+        let setting = json!({ "modifierKeys": modifiers, "shortcutKey": view::shortcut_code(&key), "enabled": on, "configuring": false });
+        ui.wallet.update(|main| main.rest.entry("shortcuts").or_insert_with(|| json!({}))["summon"] = setting);
+        app.set_message(SharedString::new());
+        if !ui.use_shortcut() {
+            app.set_message("Another app uses this shortcut. Choose another one".into());
+        }
+    });
+    on!(on_limit_approval, |ui, app, call, amount| {
+        let id = app.get_review().id.to_string();
+        let Some(Kind::Operation(operation)) = ui.wallet.requests.get(&id).map(|request| request.kind) else { return };
+        let decimals = view::approval_decimals(&operation, call as usize);
+        let (wallet, amount) = (ui.wallet.clone(), parse_units(&amount, decimals));
+        let work = async move {
+            let amount = amount.ok_or_else(|| failed("Enter a valid amount"))?;
+            wallet.limit_approval(&id, call as usize, amount).await
+        };
+        ui.run(work, |_, _, ()| {});
+    });
+    on!(on_split_batch, |ui, app| {
+        let (wallet, id) = (ui.wallet.clone(), app.get_review().id.to_string());
+        ui.run(async move { wallet.run_separately(&id).await }, |_, _, ()| {});
+    });
+    on!(on_check_again, |ui, app| {
+        let (wallet, id) = (ui.wallet.clone(), app.get_review().id.to_string());
+        ui.run(async move { wallet.check_again(&id).await }, |_, _, ()| {});
+    });
+    app.on_is_weak(|password| saf0o_core::signers::is_weak(&password));
     on!(on_set_left, |ui, app, left| {
         ui.wallet.set_setting("glideSide", if left { "left" } else { "right" }.into());
         view::refresh(&app, &ui.wallet);
-        place(&app);
+        ui.place(&app);
     });
     on!(on_set_network, |ui, app, id, on| { ui.wallet.set_chain_enabled(id.parse().unwrap_or_default(), on) });
     on!(on_open_network, |ui, app, network| {
@@ -543,6 +647,9 @@ async fn follow(ui: Ui) {
         }
         let shared = ui.clone();
         let _ = ui.app.upgrade_in_event_loop(move |app| {
+            if !app.window().is_visible() {
+                batch.iter().flatten().for_each(|event| shared.notify(event));
+            }
             let pairing = shared.wallet.pairing_candidate().is_some();
             if asked && let Some(request) = shared.wallet.requests.next() {
                 // Do not take the screen away from a review that is open already.
@@ -591,14 +698,8 @@ fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path
         }
         let _ = slint::quit_event_loop();
     });
-    let shortcut =
-        ui.wallet.read(|main| main.rest.get("shortcuts").map(|all| all["summon"].clone())).unwrap_or_default();
-    if shortcut["enabled"] != false {
-        let shared = ui.clone();
-        platform::on_shortcut(&shortcut, move || {
-            let toggled = shared.clone();
-            let _ = shared.app.upgrade_in_event_loop(move |_| toggled.toggle());
-        });
+    if !ui.use_shortcut() {
+        add_notice(app, "Another app uses the wallet's keyboard shortcut. Choose another one in Settings.");
     }
     Ok(ui)
 }
@@ -624,17 +725,26 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
     let ui = ui.clone();
     let timer = slint::Timer::default();
     let seen = std::cell::Cell::new(false);
+    let edge = std::cell::Cell::new(0);
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let Some(app) = ui.app.upgrade() else { return };
+        let settings = app.get_settings();
+        // The panel under the mouse must not come back at once after the user hid it.
+        let at_edge = settings.reveal && platform::mouse_at_edge(settings.left);
         if !app.window().is_visible() {
-            return seen.set(false);
+            seen.set(false);
+            if at_edge && edge.get() == 2 {
+                ui.show();
+            }
+            return edge.set(if at_edge { (edge.get() + 1).min(3) } else { 0 });
         }
+        edge.set(3);
         let ours = platform::foreground_is_ours();
         // Only after it had the focus once, and never away from an open question.
         if ours {
             seen.set(true);
         } else if seen.get()
-            && app.get_auto_hide()
+            && app.get_settings().auto_hide
             && app.get_page() != Page::Review
             && app.get_pairing_code().is_empty()
         {
@@ -709,9 +819,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 Err(error) => app.set_message(format!("Nothing was copied: {error}").into()),
             }
         });
-        place(&app);
+        place(&app, 1.0);
         app.show()?;
-        place(&app);
+        place(&app, 1.0);
     }
     slint::run_event_loop_until_quit()?;
     Ok(())
@@ -734,9 +844,14 @@ mod pictures {
     pub fn take(ui: Ui, folder: PathBuf) {
         let handle = ui.runtime.clone();
         handle.spawn(async move {
-            // Long enough for balances and prices.
-            tokio::time::sleep(Duration::from_secs(20)).await;
             let account = ui.account().expect("an account");
+            // Balances and prices, or no network.
+            for _ in 0..80 {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                if ui.wallet.holdings(&account.to_string()).iter().any(|holding| holding.price.is_some()) {
+                    break;
+                }
+            }
             let to = Address::repeat_byte(0x22);
             let one = U256::from(10).pow(U256::from(17));
             let usdc = "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48".parse().expect("address");
@@ -822,6 +937,15 @@ mod pictures {
                 }),
             )
             .await;
+            step(
+                "settings-large",
+                Box::new(|ui, app| {
+                    ui.go(app, Page::Settings);
+                    app.invoke_set_scale(2);
+                }),
+            )
+            .await;
+            step("settings-normal", Box::new(|_, app| app.invoke_set_scale(0))).await;
             for (name, id) in
                 [("review-send", sent), ("review-approval", allowed), ("review-access", Ok("access".into()))]
             {

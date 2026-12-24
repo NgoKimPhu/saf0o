@@ -22,13 +22,13 @@ tests, then tick the item.
 - [x] ENS names in Send, contacts, watched accounts and reviews (`main/nebula`, `resolveEnsName`)
 - [ ] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). After the outbound allowlist
 - [ ] ENS names with other letters than a-z (ENSIP-15 tables). Refused with a message now
-- [ ] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
+- [x] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
       keeps its tray icon private (`main/notifications`, `transactionNotifications`)
 - [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
-- [ ] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
+- [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [ ] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`, `main/inspector`)
 - [ ] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
-- [ ] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
+- [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
 - [ ] Ledger over USB: accounts, derivation paths, all signature types (`main/signers/ledger`, `hardwareDerivation`)
@@ -38,7 +38,7 @@ tests, then tick the item.
 
 ## 3. Accounts and protection
 - [ ] Import a keystore file, create a single key (`createFromKeystore`, `generatedWallet.js`)
-- [ ] Password strength rule: at least 8, confirm below 12 characters or digits only
+- [x] Password strength rule: at least 8, confirm below 12 characters or digits only
 - [ ] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`)
 - [ ] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`)
 - [ ] App details, per-app chain, muted warnings (`app/dash/Dapps/DappDetails`, `mute`)
@@ -60,9 +60,11 @@ tests, then tick the item.
 - [ ] Local HTTP API and paired native clients (`main/api/http.ts`, `nativeAuth.ts`, `nativePairing.ts`)
 
 ## 6. App shell
-- [ ] Settings: change the shortcut, start at login, lock on close, interface scale, window transparency, color theme, gas price in
-      the menu bar (`shortcuts`, `launch`, `accountCloseLock`, `interfaceScale`, `windowTransparency`, `colorway`, `menubarGasPrice`)
-- [ ] Tell the user when another app holds the shortcut
+- [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.
+      Transparency fades the text too, because Slint's window cannot fade only its background; so 100 is still readable
+- [ ] Gas price in the menu bar (`menubarGasPrice`, macOS only)
+- Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
+- [x] Tell the user when another app holds the shortcut
 - [ ] Updater: a signed manifest and a download (`main/updater`). The Electron one is broken, so design it new
 - [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
 

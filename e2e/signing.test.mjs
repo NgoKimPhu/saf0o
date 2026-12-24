@@ -222,6 +222,48 @@ test('an atomic batch upgrades a plain account in the same transaction', async (
   assert.equal(verifyAuthorization(authorization, authorization.signature).toLowerCase(), account)
 })
 
+test('a batch can refuse the upgrade only when the app allows it', async () => {
+  chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [] })
+  const calls = [{ to: OTHER, value: '0x1' }, { to: OTHER, value: '0x2' }]
+  const atomic = send(calls, { atomicRequired: true })
+  await review()
+  assert.match(await wallet.command('separately'), /cannot run as separate/)
+  await wallet.command('decline')
+  await atomic
+  const loose = send(calls)
+  assert.equal((await review()).operation.mode, 'Upgrade')
+  assert.equal(await wallet.command('separately'), null)
+  const { operation } = await review()
+  assert.deepEqual([operation.mode, operation.gas_limits.length], ['Direct', 2])
+  assert.doesNotMatch(operation.warnings.join(), /upgrades your account/)
+  assert.equal(await wallet.command('approve confirmed'), null)
+  assert.ok((await loose).result.id)
+  assert.deepEqual(chain.mined.map((raw) => Transaction.from(raw).value), [1n, 2n])
+})
+
+test('a review can be checked again after the account got money', async () => {
+  chain.balance = 1n
+  const sent = request('eth_sendTransaction', [{ to: OTHER, value: '0x5' }])
+  assert.match((await review()).problem, /Not enough/)
+  chain.balance = 10n ** 18n
+  assert.equal(await wallet.command('check-again'), null)
+  assert.equal((await review()).problem, null)
+  await wallet.command('decline')
+  await sent
+})
+
+test('the user can lower an approval before signing it', async () => {
+  chain.code[TOKEN] = '0x6001'
+  chain.code[OTHER] = '0x6001'
+  const sent = request('eth_sendTransaction', [{ to: TOKEN, data: '0x095ea7b3' + word(OTHER) + 'f'.repeat(64) }])
+  assert.match((await review()).operation.warnings.join(), /may take all/)
+  assert.equal(await wallet.command('limit 0 250'), null)
+  assert.doesNotMatch((await review()).operation.warnings.join(), /may take all/)
+  assert.equal(await wallet.command('approve confirmed'), null)
+  await sent
+  assert.equal(Transaction.from(chain.mined[0]).data, '0x095ea7b3' + word(OTHER) + word(250))
+})
+
 test('a delegate with unexpected code is not trusted', async () => {
   chain.code[account] = DELEGATED
   chain.code[AMBIRE.toLowerCase()] = '0x6001'

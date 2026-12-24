@@ -6,6 +6,8 @@ logs=$(mktemp -d)
 trap 'rm -r "$logs"' EXIT
 # Its own folder, because two cargo runs in one folder wait for each other.
 CARGO_TARGET_DIR=target/clippy cargo clippy -q --offline --workspace --all-targets -- -D warnings > "$logs/clippy" 2>&1 & clippy=$!
+# The Windows code does not compile on Linux otherwise.
+CARGO_TARGET_DIR=target/clippy-windows cargo clippy -q --offline --workspace --target x86_64-pc-windows-gnu -- -D warnings > "$logs/clippy-windows" 2>&1 & windows=$!
 cargo fmt --all --check > "$logs/format" 2>&1 & format=$!
 failed=0
 report() { if wait "$2"; then echo "ok: $1"; else failed=1; echo "FAILED: $1"; tail -60 "$logs/$1"; fi; }
@@ -20,4 +22,5 @@ else
 fi
 report format $format
 report clippy $clippy
+report clippy-windows $windows
 exit $failed

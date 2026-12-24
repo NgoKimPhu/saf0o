@@ -113,6 +113,9 @@ pub struct Operation {
     /// Good to know, but no reason to stop.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The app accepts separate transactions, so the user may refuse the account upgrade and still go on.
+    #[serde(default)]
+    pub can_split: bool,
     /// The node could not list every extra key of the account.
     #[serde(default)]
     pub keys_unknown: bool,
@@ -156,6 +159,7 @@ impl Operation {
             changes: vec![],
             warnings: vec![],
             notes: vec![],
+            can_split: false,
             keys_unknown: false,
             codes: BTreeMap::new(),
         }
@@ -502,6 +506,7 @@ impl Wallet {
             _ if atomic_required => return Err(RpcError::new(5760, "Atomicity not supported")),
             _ => Mode::Direct,
         };
+        operation.can_split = operation.mode == Mode::Upgrade && !atomic_required;
         if operation.mode == Mode::Delegated
             && let Some(key) = self.acting_key(operation.chain, account).await
         {
@@ -827,6 +832,58 @@ impl Wallet {
             }
         });
         self.emit(Event::Changed);
+    }
+
+    /// Changes what an open review does, and checks the result again from the start.
+    async fn rework(&self, id: &str, change: impl FnOnce(&mut Operation) -> RpcResult<()>) -> RpcResult<()> {
+        let gone = || internal("This request is no longer available");
+        let Some(Kind::Operation(before)) = self.requests.get(id).map(|request| request.kind) else {
+            return Err(gone());
+        };
+        let mut after = before.clone();
+        change(&mut after)?;
+        // The user set these fees or this gas for the old calls.
+        self.prepare(&mut after, &Wishes::default()).await?;
+        let mut done = false;
+        self.requests.modify(|request| {
+            // Another change may have come first. Then this result describes calls that are gone.
+            if request.id == id
+                && let Kind::Operation(now) = &mut request.kind
+                && (now.mode, &now.calls) == (before.mode, &before.calls)
+            {
+                *now = after.clone();
+                done = true;
+            }
+        });
+        self.emit(Event::Changed);
+        if done { Ok(()) } else { Err(gone()) }
+    }
+
+    /// Looks at the balance, the fees and the result again, for example after the user added money.
+    pub async fn check_again(&self, id: &str) -> RpcResult<()> {
+        self.rework(id, |_| Ok(())).await
+    }
+
+    /// Runs a batch as separate transactions, without the account upgrade.
+    pub async fn run_separately(&self, id: &str) -> RpcResult<()> {
+        let split = |operation: &mut Operation| {
+            if !operation.can_split || operation.mode != Mode::Upgrade {
+                return Err(internal("This batch cannot run as separate transactions"));
+            }
+            (operation.mode, operation.can_split) = (Mode::Direct, false);
+            Ok(())
+        };
+        self.rework(id, split).await
+    }
+
+    /// Changes how much an approval in an open review allows.
+    pub async fn limit_approval(&self, id: &str, call: usize, amount: U256) -> RpcResult<()> {
+        let limit = |operation: &mut Operation| {
+            let call = operation.calls.get_mut(call).ok_or_else(|| internal("This call does not exist"))?;
+            call.data = abi::with_amount(call, amount).ok_or_else(|| internal("This amount cannot be changed"))?;
+            Ok(())
+        };
+        self.rework(id, limit).await
     }
 
     /// Signs and sends. `confirmed` says that the user saw and accepted the warnings. After an error that the

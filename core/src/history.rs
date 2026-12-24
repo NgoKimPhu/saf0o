@@ -21,6 +21,8 @@ const MAX_RECORDS: usize = 500;
 const MAX_AGE_MS: u64 = 90 * 24 * 60 * 60 * 1000;
 /// A transaction the network refused, and that never appeared, counts as failed after this long.
 const LOST_AFTER_MS: u64 = 10 * 60 * 1000;
+/// The user hears about a transaction that takes longer than this.
+const SLOW_AFTER_MS: u64 = 5 * 60 * 1000;
 /// Results are checked again for this long, because a block can be replaced.
 const SETTLED_AFTER_MS: u64 = 10 * 60 * 1000;
 
@@ -172,6 +174,7 @@ impl Wallet {
                 record.updated_at = now;
             }
             let (id, state, operation) = (record.id.clone(), record.state, record.operation.clone());
+            let created = record.created_at;
             if changed {
                 self.update(|main| main.remember_recipients(&record, now));
             }
@@ -183,6 +186,12 @@ impl Wallet {
                 if operation.actions().any(|(_, action)| matches!(action, Some(Action::Approve { .. }))) {
                     self.refresh_allowances(operation.account).await;
                 }
+            }
+            if state == State::Pending
+                && now.saturating_sub(created) >= SLOW_AFTER_MS
+                && self.slow.lock().unwrap().insert(id.clone())
+            {
+                self.emit(Event::Slow(id.clone()));
             }
             if changed && state != State::Pending {
                 self.emit(Event::Finished(id));

@@ -57,6 +57,8 @@ pub enum Event {
     Request,
     /// A sent transaction reached its end. Holds the record id.
     Finished(String),
+    /// A sent transaction is still pending after a while. Holds the record id.
+    Slow(String),
     /// The wallet came on screen.
     Visible,
     /// The companion asked to show or hide the wallet.
@@ -76,6 +78,8 @@ pub struct Wallet {
     pub(crate) sending: tokio::sync::Mutex<()>,
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
     pub(crate) allowance_checks: Mutex<crate::allowances::Checks>,
+    /// Records that were reported as slow already.
+    pub(crate) slow: Mutex<HashSet<String>>,
     /// Whether a window is open. Balances and prices rest while nobody looks.
     visible: AtomicBool,
     events: broadcast::Sender<Event>,
@@ -102,6 +106,7 @@ impl Wallet {
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
             allowance_checks: Mutex::default(),
+            slow: Mutex::default(),
             visible: AtomicBool::new(false),
             events: broadcast::channel(1024).0,
         });

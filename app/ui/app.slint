@@ -4,8 +4,8 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, ContactsPage, ContactPage, ApprovalsPage } from "pages.slint";
-export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem }
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage } from "pages.slint";
+export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
     title: "Saf0o";
@@ -38,10 +38,8 @@ export component App inherits Window {
     in-out property <NetworkItem> network;
     in property <[EndpointItem]> endpoints;
     in property <bool> unlocked;
-    in property <int> auto-lock;
-    in property <bool> auto-hide;
-    in property <bool> left;
     in property <string> version;
+    in property <Settings> settings;
     in property <string> pairing-code;
     in property <string> pairing-browser;
     in-out property <string> asset;
@@ -58,7 +56,6 @@ export component App inherits Window {
     in-out property <Page> contact-back: Page.contacts;
     in property <[PartyItem]> parties;
     in property <[AllowanceItem]> allowances;
-    in property <bool> remember;
 
     callback open-contact(ContactItem, Page);
     callback save-contact(string, string, string, bool);
@@ -66,7 +63,6 @@ export component App inherits Window {
     callback refresh-allowances();
     callback revoke-allowance(string);
     callback clear-allowances();
-    callback set-remember(bool);
     callback navigate(Page);
     callback open-review(string);
     callback send(string);
@@ -95,8 +91,15 @@ export component App inherits Window {
     callback unpair(string);
     callback pair(bool);
     callback set-auto-lock(int);
-    callback set-auto-hide(bool);
     callback set-left(bool);
+    callback set-flag(string, bool);
+    callback set-scale(int);
+    callback set-transparency(int);
+    callback set-shortcut(bool, int, string);
+    callback limit-approval(int, string);
+    callback split-batch();
+    callback check-again();
+    pure callback is-weak(string) -> bool;
     callback set-network(string, bool);
     callback open-network(NetworkItem);
     callback add-endpoint(string);
@@ -135,7 +138,7 @@ export component App inherits Window {
         }
         if page == Page.add: AddPage {
             width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.next-account(id); }
-            go(page) => { root.navigate(page); } generate => { root.generate(); } watch(a, n) => { root.watch(a, n); }
+            go(page) => { root.navigate(page); } generate => { root.generate(); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.watch(a, n); }
             import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
         }
         if page == Page.send: SendPage {
@@ -146,6 +149,7 @@ export component App inherits Window {
             width: 100%; height: 100%; review: root.review; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } approve(password, ok) => { root.approve(password, ok); }
             decline => { root.decline(false); } never => { root.decline(true); } set-fee(m, p, g) => { root.set-fee(m, p, g); }
+            limit(call, amount) => { root.limit-approval(call, amount); } split => { root.split-batch(); } recheck => { root.check-again(); }
             name(address) => { root.open-contact({ id: address }, Page.review); }
         }
         if page == Page.activity: ActivityPage {
@@ -157,9 +161,10 @@ export component App inherits Window {
             go(page) => { root.navigate(page); } revoke(id) => { root.revoke(id); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
         }
         if page == Page.settings: SettingsPage {
-            width: 100%; height: 100%; auto-lock: root.auto-lock; auto-hide: root.auto-hide; left: root.left; version: root.version; remember: root.remember; set-remember(on) => { root.set-remember(on); }
+            width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.message;
             networks: root.network-names.length + " on";
-            go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-auto-hide(on) => { root.set-auto-hide(on); } set-left(on) => { root.set-left(on); }
+            go(page) => { root.navigate(page); } set-auto-lock(i) => { root.set-auto-lock(i); } set-flag(name, on) => { root.set-flag(name, on); } set-left(on) => { root.set-left(on); }
+            set-scale(i) => { root.set-scale(i); } set-transparency(i) => { root.set-transparency(i); } set-shortcut(on, keys, key) => { root.set-shortcut(on, keys, key); }
         }
         if page == Page.networks: NetworksPage {
             width: 100%; height: 100%; networks: root.networks;

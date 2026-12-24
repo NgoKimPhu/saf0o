@@ -15,13 +15,19 @@ use saf0o_core::{
     requests::{Kind, Pending},
     state::Main,
 };
+use serde_json::{Value, json};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{
-    AccountItem, ActivityItem, AllowanceItem, App, AppItem, AssetItem, Change, Companion, ContactItem, EndpointItem,
-    Line, NetworkItem, Page, PartyItem, RequestItem, Review, SignerItem,
+    AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
+    EndpointItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem,
 };
 
+pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
+pub const TRANSPARENCY: [u8; 4] = [0, 30, 60, 100];
+/// Sorted by name, as `settings` compares them.
+pub const SHORTCUT_KEYS: [&[&str]; 5] =
+    [&["Meta"], &["Alt", "Control"], &["Control", "Shift"], &["Alt", "Shift"], &["Alt", "Control", "Shift"]];
 pub const AUTO_LOCK: [&str; 6] = ["system", "5", "15", "60", "240", "never"];
 
 fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
@@ -278,6 +284,9 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             let (fee, price) = fee_text(main, &request.account, operation.chain, operation.max_fee());
             (view.fee, view.fee_usd) = (fee.into(), price);
             view.problem = operation.problem().unwrap_or_default().into();
+            view.approvals = model(approvals(operation));
+            view.can_split = operation.can_split;
+            view.can_recheck = !view.problem.is_empty();
             view.unnamed = unnamed(main, operation).map(|address| address.to_string().into()).unwrap_or_default();
             view.max_fee = format_units(operation.fees.max, 9).into();
             view.priority = operation.fees.priority.map(|fee| format_units(fee, 9)).unwrap_or_default().into();
@@ -474,11 +483,111 @@ fn host(url: &str) -> String {
     rest.split(['/', '?', '#']).next().and_then(|host| host.rsplit('@').next()).unwrap_or_default().into()
 }
 
+/// The shortcut that shows the wallet, or the one a new profile starts with.
+pub fn shortcut(wallet: &Wallet) -> Value {
+    let stored = wallet.read(|main| main.rest.get("shortcuts").map(|all| all["summon"].clone()));
+    let default = || json!({ "modifierKeys": ["Meta"], "shortcutKey": "Slash", "enabled": true });
+    stored.filter(Value::is_object).unwrap_or_else(default)
+}
+
+const KEY_NAMES: [(&str, &str); 12] = [
+    ("/", "Slash"),
+    ("`", "Backquote"),
+    ("\\", "Backslash"),
+    ("[", "BracketLeft"),
+    ("]", "BracketRight"),
+    (",", "Comma"),
+    ("=", "Equal"),
+    ("-", "Minus"),
+    (".", "Period"),
+    ("'", "Quote"),
+    (";", "Semicolon"),
+    ("Space", "Space"),
+];
+
+/// The code of a key as the profile stores it, from its name on screen.
+pub fn shortcut_code(name: &str) -> String {
+    if let Some((_, code)) = KEY_NAMES.iter().find(|(shown, _)| *shown == name) {
+        return (*code).into();
+    }
+    match name.as_bytes() {
+        [b'A'..=b'Z'] => format!("Key{name}"),
+        [b'0'..=b'9'] => format!("Digit{name}"),
+        _ => name.into(),
+    }
+}
+
+fn shortcut_names() -> Vec<SharedString> {
+    let plain = KEY_NAMES.iter().map(|(name, _)| SharedString::from(*name));
+    let letters = ('A'..='Z').chain('0'..='9').map(SharedString::from);
+    plain.chain(letters).chain((1..=12).map(|number| slint::format!("F{number}"))).collect()
+}
+
+fn settings(main: &Main, shortcut: &Value) -> Settings {
+    let on = |name: &str, default: bool| main.rest.get(name).and_then(Value::as_bool).unwrap_or(default);
+    let lock = main.rest.get("hotSignerAutoLock").map(|value| value.as_str().map_or(value.to_string(), str::to_owned));
+    let scale = main.rest.get("interfaceScale").and_then(Value::as_f64);
+    let faded = main.rest.get("windowTransparency").and_then(Value::as_u64).unwrap_or_default();
+    let names = shortcut_names();
+    let mut modifiers: Vec<&str> =
+        shortcut["modifierKeys"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
+    modifiers.sort_unstable();
+    let same = |keys: &&[&str]| **keys == modifiers[..];
+    Settings {
+        auto_lock: AUTO_LOCK.iter().position(|option| Some(*option) == lock.as_deref()).unwrap_or(0) as i32,
+        close_lock: on("accountCloseLock", false),
+        auto_hide: on("autohide", true),
+        left: main.rest.get("glideSide").is_some_and(|side| side == "left"),
+        reveal: on("reveal", false),
+        launch: on("launch", false),
+        scale: SCALES.iter().position(|option| Some(*option) == scale).unwrap_or(0) as i32,
+        transparency: TRANSPARENCY.iter().rposition(|option| u64::from(*option) <= faded).unwrap_or(0) as i32,
+        windows: cfg!(windows),
+        shortcut: shortcut["enabled"] != false,
+        // An unusual combination from the old app keeps working; the list just shows nothing for it.
+        shortcut_keys: SHORTCUT_KEYS.iter().position(same).map_or(-1, |index| index as i32),
+        shortcut_key: names
+            .iter()
+            .find(|name| shortcut["shortcutKey"] == shortcut_code(name))
+            .cloned()
+            .unwrap_or_default(),
+        shortcut_choices: model(names),
+        notify: on("transactionNotifications", true),
+        remember: on("rememberRecentRecipients", false),
+    }
+}
+
+/// Decimals of the token a call approves.
+pub fn approval_decimals(operation: &Operation, call: usize) -> u8 {
+    match operation.calls.get(call).and_then(Action::decode) {
+        Some(Action::Approve { token, .. }) => operation.tokens.get(&token).map_or(0, |token| token.decimals),
+        _ => 0,
+    }
+}
+
+fn approvals(operation: &Operation) -> Vec<ApprovalItem> {
+    let item = |(call, (_, action)): (usize, (_, Option<Action>))| match action {
+        // Replacing a transaction must not change what it does.
+        Some(Action::Approve { token, amount, .. }) if !amount.is_zero() && operation.replaces.is_none() => {
+            let info = operation.tokens.get(&token);
+            Some(ApprovalItem {
+                call: call as i32,
+                token: info.map_or("base units", |token| &token.symbol).into(),
+                amount: format_units(amount, info.map_or(0, |token| token.decimals)).into(),
+                unlimited: saf0o_core::abi::is_unlimited(amount),
+            })
+        }
+        _ => None,
+    };
+    operation.actions().enumerate().filter_map(item).collect()
+}
+
 /// Updates every screen from the wallet.
 pub fn refresh(app: &App, wallet: &Wallet) {
     let requests = wallet.requests.list();
     // Read the lists the closure needs first: the wallet's lock must not be taken twice.
     let main = wallet.read(Main::clone);
+    let shortcut = shortcut(wallet);
     let selected = main.current_account().unwrap_or_default();
     let mut accounts: Vec<_> = main.accounts.keys().filter_map(|id| account(wallet, &main, id)).collect();
     accounts.sort_by(|a, b| a.name.cmp(&b.name));
@@ -547,7 +656,6 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         let can_sign = can_sign(wallet, &selected);
         app.set_allowances(model(wallet.allowances(account).iter().map(|item| allowance(&main, can_sign, item))));
     }
-    app.set_remember(main.rest.get("rememberRecentRecipients").is_some_and(|on| on == true));
     app.set_apps(model(apps(&main, &selected)));
     app.set_companions(model(
         main.extension_credentials
@@ -591,10 +699,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     }
 
     app.set_unlocked(wallet.signers.list().iter().any(|signer| !signer.locked));
-    let lock = main.rest.get("hotSignerAutoLock").map(|value| value.as_str().map_or(value.to_string(), str::to_owned));
-    app.set_auto_lock(AUTO_LOCK.iter().position(|option| Some(*option) == lock.as_deref()).unwrap_or(0) as i32);
-    app.set_auto_hide(main.rest.get("autohide").is_some_and(|value| value == true));
-    app.set_left(main.rest.get("glideSide").is_some_and(|side| side == "left"));
+    app.set_settings(settings(&main, &shortcut));
     let candidate = wallet.pairing_candidate();
     app.set_pairing_browser(candidate.as_ref().map(|candidate| candidate.browser).unwrap_or_default().into());
     app.set_pairing_code(candidate.map(|candidate| candidate.code).unwrap_or_default().into());
@@ -616,6 +721,18 @@ mod tests {
             (usd(1234567.891), usd(0.0), usd(0.001)),
             ("$1,234,567.89".into(), "$0.00".into(), "< $0.01".into())
         );
+    }
+
+    #[test]
+    fn every_offered_shortcut_can_be_stored_and_shown_again() {
+        for name in shortcut_names() {
+            for (index, keys) in SHORTCUT_KEYS.iter().enumerate() {
+                let stored = json!({ "modifierKeys": keys, "shortcutKey": shortcut_code(&name) });
+                let shown = settings(&Main::default(), &stored);
+                assert_eq!((shown.shortcut_key, shown.shortcut_keys), (name.clone(), index as i32));
+                assert!(crate::platform::is_key(&shortcut_code(&name)), "{name}");
+            }
+        }
     }
 
     #[test]
