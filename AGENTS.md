@@ -19,6 +19,9 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - `app/`: the Slint app. `src/view.rs` turns the wallet's state into what the screens show, `src/main.rs` handles what the user
   does, `src/platform.rs` holds the Windows calls. The profile is the folder `native` in the
   Electron app's profile `saf0o`, whose own files stay untouched. `saf0o <profile> <old profile>` overrides both folders, for tests.
+- Two panels, as in the Electron app. `page` is what the wallet panel shows, `side` what the control panel beside it shows.
+  `Ui::go` knows which page belongs where. On Windows the window always has the width of both, and `platform::clip` hides the
+  half that is closed, because resizing it shows a wrong picture for a moment. A narrow window shows one panel over the other.
 - `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws`, `ethers` and
   Ledger's library from `../saf0o/node_modules`, which the Electron app left there. If it is gone: `pnpm install` in a checkout of `electron`.
   Build the binary first: `cargo build -p saf0o-core --example headless`.

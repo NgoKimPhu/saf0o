@@ -209,7 +209,8 @@ component GasCard inherits Card {
     property <bool> details;
     function step(by: int) { network = mod(network + by + networks, networks); load(network); }
     init => { if (networks > 0) { load(min(network, networks - 1)); } }
-    Timer { interval: 15s; running: networks > 0; triggered => { load(network); } }
+    // Sooner while there is no price, because the network can still be connecting.
+    Timer { interval: gas.price == "" ? 2s : 15s; running: networks > 0; triggered => { load(network); } }
     VerticalLayout {
         padding: 6px; padding-left: 14px;
         HorizontalLayout {

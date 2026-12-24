@@ -69,6 +69,9 @@ device: an owner of one must try it first. No new crate was needed.
 - [x] Transaction and calldata inspector: `core/src/tools.rs`. It shows the normal review, outside the queue, so nothing can approve it
 - [x] Command palette (`app/dash/Command`): it is only the title bar of the old control window. Each page here has its own
 - [x] Local HTTP API and paired native clients: `core/src/api/http.rs`, `native_auth.rs`
+- [x] The arrangement of the screens: the wallet panel (`app/tray`) and the control panel beside it (`app/dash`), gas prices, the QR
+      code to receive, hidden balances. Not taken over: logos of tokens and networks (a letter and a coloured dot instead), the
+      filter of the account list, and transparency of only the background
 
 ## 6. App shell
 - [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.
