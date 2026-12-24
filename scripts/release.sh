@@ -1,10 +1,10 @@
 #!/bin/sh
 # Builds a signed release for Windows into target/release-files. Upload its files to a release `v<version>` of
-# NgoKimPhu/saf0o. Usage: scripts/release.sh <owner's key>
-# Make the key once and keep it outside of every repository, with a copy: openssl genpkey -algorithm ed25519 -out <file>
+# NgoKimPhu/saf0o. Usage: scripts/release.sh [<owner's key>]
+# The key was made with: openssl genpkey -algorithm ed25519 -out <file>. Keep it outside of every repository, with a copy.
 # Whoever has it can replace every installed app. Without it no installed app can be updated.
 set -eu
-key=$(realpath "$1")
+key=$(realpath "${1:-$HOME/.config/saf0o-release/update-key.pem}")
 cd "$(dirname "$0")/.."
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml)
 out=target/release-files

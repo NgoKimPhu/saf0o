@@ -31,8 +31,8 @@ tests, then tick the item.
 - [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
 - [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
-- [ ] Owner decides: MetaSleuth refuses this app with a Cloudflare bot check (seen 2026-12-24; plain `curl` gets an answer).
-      It is off by default. Do not disguise the app to get in. Drop it, or use BlockSec's paid API with a key
+- [x] MetaSleuth: off by default. Since December 2026 a Cloudflare bot check refuses the headers of the old app too (tried with
+      its exact headers). Do not work around the check. BlockSec's paid API with a key would be the way back
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
@@ -43,7 +43,7 @@ device: an owner of one must try it first. No new crate was needed.
 - [x] Trezor: PIN, passphrase, typed data, EIP-7702 on firmware 2.12.5+. `e2e/devices/trezor.mjs` signs with the official
       emulators of the Safe 5, Model T (2.12.5) and One (1.14.0), which run the real firmware
 - [x] Show an address on the device
-- [ ] Owner decides: the Trezor Safe 7 needs a key exchange (X25519) that no crate here offers. It would need `x25519-dalek`
+- Skipped for now (owner, 2026-12-24): the Trezor Safe 7. It needs a key exchange (X25519) that no crate here offers, so `x25519-dalek`
 - Not there: macOS (needs IOKit and a Mac), a Trezor One with firmware from before 2019 (it has no WebUSB), names of tokens
   on the Ledger screen (Ledger's own servers would learn each transaction)
 
@@ -76,10 +76,10 @@ device: an owner of one must try it first. No new crate was needed.
 - [x] Gas price in the menu bar (`menubarGasPrice`, macOS only)
 - Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
 - [x] Tell the user when another app holds the shortcut
-- [x] Updater: `core/src/update.rs`, `scripts/release.sh`. It reads the releases of `NgoKimPhu/saf0o`. It stays off until the
-      owner makes a key and builds with it: one command, stated in the script
+- [x] Updater: `core/src/update.rs`, `scripts/release.sh`. It reads the releases of `NgoKimPhu/saf0o`. The key is in
+      `~/.config/saf0o-release/update-key.pem`. Builds without it never update
 - [x] macOS: panel at the screen edge, global shortcut, lock before sleep. **Only type-checked, on Linux. Nobody ran it on a Mac.**
-      `gh workflow run macos.yml` would at least link and start it; it needs a push, which the owner refused for now
+      The macOS workflow links it, runs the tests and takes pictures
 
 ## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
 - [x] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
@@ -101,5 +101,6 @@ The switch itself waits for the owner: run `scripts/replace.sh`. It keeps the El
   `/mnt/c/Users/phu/Saf0o-native/`. Its profile is `%APPDATA%\\saf0o-native`.
 - If WSL cannot start Windows programs ("UtilAcceptVsock ... accept4 failed 110"), wait: it recovered by itself on 2026-12-24.
   Do not run `wsl --shutdown`: other sessions run here. Ask the owner.
-- macOS CI: `gh workflow run macos.yml`. Minutes count ten times, so run it only for macOS changes.
+- This code lives on the branch `native` of `NgoKimPhu/saf0o` (owner, 2026-12-24: no repo of its own). `main` there is still
+  the Electron app. A push to `native` runs the macOS workflow. The repo is public: never commit anything private.
 - Callbacks from the window run outside tokio. The `on!` macro in `app/src/main.rs` enters the runtime; keep it that way.

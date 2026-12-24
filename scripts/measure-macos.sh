@@ -11,4 +11,10 @@ before=$(cpu)
 sleep 40
 echo "footprint $(footprint -p $pid | awk -F': ' '/phys_footprint:/ { print $2; exit }')"
 echo "cpu $(echo "scale=3; ($(cpu) - $before) * 100 / 40" | bc) %"
+# The shortcut hides the panel and shows it again. This needs a permission that CI machines have.
+for shot in hidden shown; do
+  osascript -e 'tell application "System Events" to key code 44 using command down' || echo "could not press the shortcut"
+  sleep 3
+  screencapture -x "$2/../$shot.png" || true
+done
 cat "$2/log.txt"

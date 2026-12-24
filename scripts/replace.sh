@@ -12,6 +12,10 @@ running=$(/mnt/c/Windows/System32/tasklist.exe /FI "IMAGENAME eq Saf0o.exe" /NH)
 case $running in *[Ss]af0o.exe*) echo "Close Saf0o first. Nothing was changed."; exit 2;; esac
 [ -e "$place/Saf0o.exe" ] || { echo "No Saf0o in $place. Nothing was changed."; exit 2; }
 [ ! -e "$place.electron" ] || { echo "$place.electron exists already. Nothing was changed."; exit 2; }
+# Without the key the app would never accept an update.
+SAF0O_UPDATE_KEY=$(openssl pkey -in "$HOME/.config/saf0o-release/update-key.pem" -pubout -outform DER | tail -c 32 | base64)
+[ -n "$SAF0O_UPDATE_KEY" ] || { echo "No update key. Nothing was changed."; exit 2; }
+export SAF0O_UPDATE_KEY
 cargo build --release --locked -p saf0o-native --target x86_64-pc-windows-gnu
 rm -rf "$place.staging"
 mkdir "$place.staging"

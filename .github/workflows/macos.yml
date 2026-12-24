@@ -1,7 +1,11 @@
 name: macOS build and measurement
 
-# Manual only: macOS minutes count ten times against the quota of a private repo.
+# GitHub offers a manual start only for workflows on the default branch, so a push to this branch starts it. The repo is
+# public, so macOS minutes are free.
 on:
+  push:
+    branches: [native]
+    paths: ['app/**', 'core/**', 'Cargo.*', 'scripts/measure-macos.sh', '.github/workflows/macos.yml']
   workflow_dispatch:
 
 permissions:
@@ -15,7 +19,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup update stable --no-self-update && rustc --version
       - name: Core tests
-        run: cargo test --locked -p saf0o-core
+        run: cargo test --locked --workspace
       - name: Build and measure
         run: |
           mkdir -p out/profile
