@@ -310,6 +310,10 @@ impl Ui {
 /// The scale of the display, before the user's own size is added.
 fn display_scale(app: &App, size: f32) -> f32 {
     thread_local!(static APPLIED: std::cell::Cell<(f32, f32)> = const { std::cell::Cell::new((0.0, 1.0)) });
+    // The panel is always on the primary display.
+    if let Some(scale) = platform::display_scale() {
+        return scale;
+    }
     let now = app.window().scale_factor();
     let (applied, display) = APPLIED.get();
     // Another value than ours comes from the system, for example after a move to another display.
@@ -1260,6 +1264,7 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
     let timer = slint::Timer::default();
     let seen = std::cell::Cell::new(false);
     let edge = std::cell::Cell::new(0);
+    let placed = std::cell::Cell::new(0.0);
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
         let Some(app) = ui.app.upgrade() else { return };
         let settings = app.get_settings();
@@ -1273,6 +1278,12 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
             return edge.set(if at_edge { (edge.get() + 1).min(3) } else { 0 });
         }
         edge.set(3);
+        // The system sets its own scale when it makes the window, after the first `place`, and when the user changes it.
+        let scale = app.window().scale_factor();
+        if platform::display_scale().is_some() && placed.replace(scale) != scale {
+            ui.place(&app);
+            placed.set(app.window().scale_factor());
+        }
         let ours = platform::foreground_is_ours();
         // Only after it had the focus once, and never away from an open question.
         if ours {
@@ -1327,6 +1338,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             }
             ui.go(&app, Page::Home);
             ui.show();
+            // The window exists only once the event loop runs, and only then it takes its size.
+            let shown = ui.clone();
+            let _ = app.as_weak().upgrade_in_event_loop(move |app| shown.place(&app));
             #[cfg(debug_assertions)]
             if let Ok(pictures) = std::env::var("SAF0O_PICTURES") {
                 pictures::take(ui.clone(), pictures.into());

@@ -42,6 +42,8 @@ fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
 }
 
 pub fn usd(value: f64) -> SharedString {
+    // The sum of no numbers is minus zero.
+    let value = value + 0.0;
     let text = match value {
         _ if value > 0.0 && value < 0.01 => return "< $0.01".into(),
         _ if value >= 1e15 => return "—".into(),
@@ -1054,7 +1056,7 @@ mod tests {
         assert_eq!(amount(units(0), 6, 2), "0");
         assert_eq!(amount(units(2_000_001), 6, 2), "2");
         assert_eq!(
-            (usd(1234567.891), usd(0.0), usd(0.001)),
+            (usd(1234567.891), usd([0.0; 0].iter().sum()), usd(0.001)),
             ("$1,234,567.89".into(), "$0.00".into(), "< $0.01".into())
         );
     }

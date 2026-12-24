@@ -29,12 +29,12 @@ pub fn open_link(url: &str) {
 }
 
 #[cfg(not(windows))]
-pub use panel::{foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use panel::{display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
 #[cfg(all(test, windows))]
 pub use system::is_key;
 pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
 #[cfg(windows)]
-pub use system::{foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use system::{display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
 
 pub struct Area {
     pub x: i32,
@@ -57,12 +57,19 @@ mod system {
     };
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
+        Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
         System::{
             LibraryLoader::GetModuleHandleW,
             Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW},
             Threading::{GetCurrentProcessId, GetCurrentThreadId},
         },
-        UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{
+            Controls::Dialogs::*,
+            HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+            Input::KeyboardAndMouse::*,
+            Shell::*,
+            WindowsAndMessaging::*,
+        },
     };
 
     pub fn open(url: &str) {
@@ -87,6 +94,17 @@ mod system {
         let ok = unsafe { SystemParametersInfoW(SPI_GETWORKAREA, 0, ptr::from_mut(&mut area).cast(), 0) } != 0;
         let (width, height) = (area.right - area.left, area.bottom - area.top);
         ok.then_some(Area { x: area.left, y: area.top, width, height })
+    }
+
+    /// The scale of the primary display. Known before the first window is.
+    pub fn display_scale() -> Option<f32> {
+        let (mut x, mut y) = (0, 0);
+        // SAFETY: writes the two numbers; the flag makes the monitor always a valid one.
+        let done = unsafe {
+            let monitor = MonitorFromPoint(POINT { x: 0, y: 0 }, MONITOR_DEFAULTTOPRIMARY);
+            GetDpiForMonitor(monitor, MDT_EFFECTIVE_DPI, &mut x, &mut y)
+        };
+        (done == 0).then_some(x as f32 / 96.0)
     }
 
     pub fn foreground_is_ours() -> bool {
@@ -429,6 +447,10 @@ mod panel {
         None
     }
 
+    pub fn display_scale() -> Option<f32> {
+        None
+    }
+
     pub fn foreground_is_ours() -> bool {
         true
     }
@@ -492,6 +514,10 @@ mod panel {
         let pixels = |points: f64| (points * scale) as i32;
         let (width, height) = (pixels(free.size.width), pixels(free.size.height));
         Some(Area { x: pixels(free.origin.x), y: pixels(top), width, height })
+    }
+
+    pub fn display_scale() -> Option<f32> {
+        screen().map(|screen| screen.backingScaleFactor() as f32)
     }
 
     pub fn foreground_is_ours() -> bool {
