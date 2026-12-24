@@ -158,13 +158,33 @@ impl Wallet {
         self.update(|main| main.accounts.insert(address.to_lowercase(), account));
     }
 
-    pub fn select_account(&self, address: &str) {
+    pub fn select_account(self: &Arc<Self>, address: &str) {
         self.update(|main| {
             for (id, account) in &mut main.accounts {
                 account["active"] = id.eq_ignore_ascii_case(address).into();
             }
         });
         self.emit(Event::Accounts(None));
+        self.ask_active_apps();
+    }
+
+    /// Apps in use that know another account would now see none and fail. Offer to connect this one too.
+    fn ask_active_apps(self: &Arc<Self>) {
+        let Some(account) = self.read(Main::current_account) else { return };
+        let apps: Vec<(String, u64)> = self.read(|main| {
+            let elsewhere =
+                |id: &str| main.permissions.iter().any(|(other, apps)| *other != account && apps.contains_key(id));
+            let blocked = |id: &str| main.blocked_apps.get(&account).is_some_and(|apps| apps.contains_key(id));
+            let active = main.origins.iter().filter(|(_, origin)| origin.session.ended_at.is_none());
+            active
+                .filter(|(id, _)| elsewhere(id) && !blocked(id) && main.permission(&account, id).is_none())
+                .map(|(id, origin)| (id.clone(), origin.chain.id))
+                .collect()
+        });
+        for (origin_id, chain) in apps {
+            let wallet = self.clone();
+            tokio::spawn(async move { wallet.offer_access(&origin_id, chain).await });
+        }
     }
 
     /// Records a request from an origin and returns its id and chain. Pages the user merely visits also ask

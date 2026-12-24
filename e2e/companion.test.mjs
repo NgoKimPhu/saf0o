@@ -262,6 +262,9 @@ test('an unsubscribed topic stays silent and foreign ids are not ours to cancel'
 
 test('leaving the page withdraws its open request', async () => {
   await wallet.command('account 0x2222222222222222222222222222222222222222')
+  // The wallet offers the new account to the open page by itself. That question does not belong to the visitor.
+  await wallet.until('requests', (list) => list.length === 1)
+  await wallet.command('answer no')
   const visitor = new Client('page', storage)
   await visitor.opened
   visitor.page('eth_requestAccounts')

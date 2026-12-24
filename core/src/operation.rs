@@ -11,6 +11,7 @@ use tokio::{join, time::timeout};
 use crate::{
     Wallet,
     abi::{self, Action},
+    ambire,
     gas::{self, Fees, parse_quantity, replacement_fee},
     history::{Record, Sent, State},
     keys::code_hash,
@@ -106,6 +107,9 @@ pub struct Operation {
     /// Good to know, but no reason to stop.
     #[serde(default)]
     pub notes: Vec<String>,
+    /// The node could not list every extra key of the account.
+    #[serde(default)]
+    pub keys_unknown: bool,
     /// Hash of the code each involved address had when the user reviewed it.
     #[serde(default)]
     codes: BTreeMap<Address, B256>,
@@ -145,6 +149,7 @@ impl Operation {
             changes: vec![],
             warnings: vec![],
             notes: vec![],
+            keys_unknown: false,
             codes: BTreeMap::new(),
         }
     }
@@ -446,10 +451,7 @@ impl Wallet {
 
     /// The key the user chose to sign with for a delegated account, if the account still accepts it.
     async fn acting_key(&self, chain: u64, account: Address) -> Option<Address> {
-        let key: Address = self.read(|main| {
-            let keys = main.rest.get("ambireSigningKeys")?.get(format!("{account:?}").to_lowercase())?;
-            keys.get(chain.to_string())?.as_str()?.parse().ok()
-        })?;
+        let key = self.signing_key(chain, account)?;
         let call = json!([{ "to": account, "data": abi::privileges(key) }, "latest"]);
         let privilege = self.chains.quantity(chain, "eth_call", call).await.ok()?;
         (self.signers.contains(key) && !privilege.is_zero()).then_some(key)
@@ -590,6 +592,7 @@ impl Wallet {
             operation.fees = Fees { max, priority: priority.map(|priority| priority.min(max)) };
         }
         operation.balance = balance.ok();
+        let app_fee = [wishes.max_fee, wishes.priority_fee, wishes.gas_price].iter().any(Option::is_some);
         operation.codes = codes?;
         (operation.warnings, operation.notes) = (vec![], vec![]);
 
@@ -611,6 +614,9 @@ impl Wallet {
                     .collect()
             }
         };
+        if app_fee && operation.fees_fixed {
+            operation.notes.push("The app chose the network fee".into());
+        }
         match simulation {
             Some(simulation) => {
                 if let Some(reason) = simulation.failure
@@ -701,6 +707,16 @@ impl Wallet {
         operation.tokens = tokens.into_iter().zip(known).filter_map(|(token, info)| Some((token, info?))).collect();
 
         let mut warnings = Vec::new();
+        for (key, added) in operation.calls.iter().filter_map(|call| ambire::key_change(operation.account, call)) {
+            if added {
+                warnings.push(format!("{key} gets full control: it can take everything and add or remove keys"));
+            }
+        }
+        if operation.keys_unknown {
+            let text = "The network could not list every extra key of this account. A key that is missing here gets \
+                        its control back if you upgrade the account again";
+            warnings.push(text.into());
+        }
         let name =
             |token: &Address| operation.tokens.get(token).map_or_else(|| short(*token), |token| token.symbol.clone());
         let has_no_code = |address: &Address| operation.codes.get(address) == Some(&KECCAK256_EMPTY);
@@ -809,6 +825,9 @@ impl Wallet {
         let result = self.broadcast(&request, operation, signed).await;
         self.requests.finish(id, result.clone());
         self.emit(Event::Changed);
+        if result.is_ok() {
+            tokio::spawn(crate::history::follow_closely(Arc::downgrade(self), id.to_owned()));
+        }
         result.map(|_| ())
     }
 

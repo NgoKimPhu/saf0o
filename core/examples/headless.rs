@@ -46,6 +46,19 @@ async fn main() -> std::io::Result<()> {
                     wallet.select_account(&address);
                     json!(address)
                 }
+                ["add-key", account, key] => {
+                    let (account, key) = (account.parse().expect("address"), key.parse().expect("address"));
+                    json!(
+                        runtime
+                            .block_on(wallet.propose_key(1, account, key, true))
+                            .map_err(|error| error.message)
+                            .err()
+                    )
+                }
+                ["keys", account] => {
+                    let keys = runtime.block_on(wallet.account_keys(1, account.parse().expect("address")));
+                    json!(keys.ok().flatten().map(|keys| (keys.active.len(), keys.complete)))
+                }
                 ["lock"] => {
                     wallet.signers.lock(None);
                     json!(true)
@@ -90,6 +103,9 @@ async fn main() -> std::io::Result<()> {
                     Some(request) if matches!(request.kind, Kind::Access(_)) => {
                         wallet.answer_access(&request.id, answer == "yes", answer == "never");
                         json!(true)
+                    }
+                    Some(request) if matches!(request.kind, Kind::WatchToken { .. }) => {
+                        json!(runtime.block_on(wallet.answer_watch_token(&request.id)).is_ok())
                     }
                     Some(request) => {
                         json!(runtime.block_on(wallet.answer_add_chain(&request.id, answer == "yes")).err())

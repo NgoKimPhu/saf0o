@@ -8,8 +8,10 @@ use serde_json::{Value, json};
 use url::Url;
 
 use crate::{
-    Wallet, chains, message, now_ms,
-    operation::Atomic,
+    Wallet,
+    assets::{Holding, format_units},
+    chains, message, now_ms,
+    operation::{Atomic, plain},
     permission::{self, Permission},
     requests::{Kind, Pending, done},
     rpc::{Request, RpcError, RpcResult, parse_chain_id, quantity},
@@ -126,6 +128,8 @@ impl Wallet {
                 self.emit(Event::Summon);
                 done()
             }
+            "wallet_getAssets" => self.get_assets(&call),
+            "wallet_watchAsset" => self.watch_asset(&call).await,
             "wallet_getCapabilities" => self.capabilities(&call).await,
             "personal_sign" | "eth_sign" => self.sign_message(&call).await,
             "eth_signTypedData" | "eth_signTypedData_v1" | "eth_signTypedData_v3" | "eth_signTypedData_v4" => {
@@ -137,6 +141,111 @@ impl Wallet {
             _ if is_forwardable(request)? => self.forward(chain, request).await,
             _ => Err(RpcError::new(4200, format!("Saf0o does not support {method}"))),
         }
+    }
+
+    /// Asks for access to the selected account on behalf of an app that is in use.
+    pub(crate) async fn offer_access(self: &Arc<Self>, origin_id: &str, chain: u64) {
+        let request = Request { method: "eth_requestAccounts".into(), params: json!([]), ..Request::default() };
+        let _ = self.request_access(&Call { request, origin_id, chain }).await;
+    }
+
+    /// `wallet_watchAsset`: shows a token after the user agreed.
+    async fn watch_asset(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
+        let request = call.request.params.get(0).unwrap_or(&call.request.params);
+        let options = &request["options"];
+        let kind = request["type"].as_str().unwrap_or_default().to_uppercase();
+        if !["ERC20", "ERC1046"].contains(&kind.as_str()) {
+            return Err(RpcError::invalid_params(format!("unsupported asset type {}", plain(&kind))));
+        }
+        let address = options["address"].as_str().unwrap_or_default();
+        let token = crate::accounts::parse_address(address)
+            .map_err(|_| RpcError::invalid_params("address must be a valid checksummed hexadecimal address"))?;
+        let chain = options["chainId"].as_u64().unwrap_or(call.chain);
+        if !self.allows(call.origin_id, "wallet_watchAsset", Some(chain)) {
+            return Err(unauthorized());
+        }
+        // The contract's own name counts. An app could call a worthless token USDC.
+        let info = self.token(chain, token).await;
+        let info = info.ok_or_else(|| RpcError::invalid_params("the address is not a token on this network"))?;
+        let kind = Kind::WatchToken { token, symbol: info.symbol };
+        let waiter = self.requests.push(self.pending(call.origin_id, chain, kind));
+        self.emit(Event::Request);
+        waiter.wait().await
+    }
+
+    pub async fn answer_watch_token(&self, id: &str) -> RpcResult<()> {
+        let request = self.requests.approve(id);
+        let Some(Pending { kind: Kind::WatchToken { token, .. }, chain, .. }) = request else {
+            return Err(RpcError::new(-32603, "This request is no longer available"));
+        };
+        match self.add_token(chain, &token.to_string()).await {
+            Ok(()) => self.requests.finish(id, Ok(json!(true))),
+            Err(error) => {
+                self.requests.reopen(id);
+                return Err(error);
+            }
+        }
+        self.emit(Event::Changed);
+        Ok(())
+    }
+
+    /// `wallet_getAssets`: the older form without parameters, or ERC-7811.
+    fn get_assets(&self, call: &Call) -> RpcResult {
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase", deny_unknown_fields)]
+        struct Filter {
+            account: Address,
+            asset_filter: Option<std::collections::BTreeMap<String, Vec<Selector>>>,
+            asset_type_filter: Option<Vec<String>>,
+            chain_filter: Option<Vec<String>>,
+        }
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Selector {
+            address: String,
+            r#type: String,
+        }
+        let method = "wallet_getAssets";
+        let account = self.visible_accounts(call.origin_id, method).into_iter().next().ok_or_else(unauthorized)?;
+        let mut holdings = self.holdings(&account);
+        holdings.retain(|holding| self.allows(call.origin_id, method, Some(holding.chain)));
+        let filter = match call.request.params.as_array().map(Vec::as_slice) {
+            None | Some([]) => {
+                let coins = holdings.iter().filter(|holding| holding.token.is_none()).map(legacy_asset);
+                let tokens = holdings.iter().filter(|holding| holding.token.is_some()).map(legacy_asset);
+                return Ok(json!({ "nativeCurrency": coins.collect::<Value>(), "erc20": tokens.collect::<Value>() }));
+            }
+            Some([filter]) => Filter::deserialize(filter).map_err(RpcError::invalid_params)?,
+            Some(_) => return Err(RpcError::invalid_params("wallet_getAssets requires one request object")),
+        };
+        if account.parse() != Ok(filter.account) {
+            return Err(RpcError::new(4100, "Asset account is not authorized"));
+        }
+        let mut result = serde_json::Map::new();
+        for holding in &holdings {
+            let chain = quantity(holding.chain);
+            let address = holding.token.map_or("native".into(), |token| format!("{token:?}").to_lowercase());
+            let kind = if holding.token.is_some() { "erc20" } else { "native" };
+            let wanted = match &filter.asset_filter {
+                Some(assets) => assets.get(&chain).is_some_and(|assets| {
+                    assets.iter().any(|asset| asset.r#type == kind && asset.address.eq_ignore_ascii_case(&address))
+                }),
+                None => {
+                    filter.chain_filter.as_ref().is_none_or(|chains| chains.contains(&chain))
+                        && filter.asset_type_filter.as_ref().is_none_or(|kinds| kinds.iter().any(|name| name == kind))
+                }
+            };
+            if wanted {
+                let mut asset = json!({ "address": address, "balance": holding.balance, "type": kind });
+                if holding.token.is_some() {
+                    asset["metadata"] =
+                        json!({ "name": holding.name, "symbol": holding.symbol, "decimals": holding.decimals });
+                }
+                let list = result.entry(chain).or_insert_with(|| json!([]));
+                list.as_array_mut().expect("a list").push(asset);
+            }
+        }
+        Ok(Value::Object(result))
     }
 
     /// A request of the selected account, or of the operation's own account.
@@ -363,6 +472,14 @@ impl Wallet {
             main.networks.ethereum.insert(new.id.to_string(), network);
         });
     }
+}
+
+fn legacy_asset(holding: &Holding) -> Value {
+    json!({
+        "chainId": holding.chain, "address": holding.token.unwrap_or_default(), "name": holding.name,
+        "symbol": holding.symbol, "decimals": holding.decimals, "balance": holding.balance,
+        "displayBalance": format_units(holding.balance, holding.decimals),
+    })
 }
 
 fn requested_chain(request: &Request) -> RpcResult<u64> {

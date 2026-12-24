@@ -117,6 +117,18 @@ pub(crate) async fn follow_blocks(wallet: Weak<Wallet>, mut events: Receiver<Eve
     }
 }
 
+/// Fast networks include a transaction long before the next block check, so look more often at first.
+pub(crate) async fn follow_closely(wallet: Weak<Wallet>, id: String) {
+    for _ in 0..20 {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+        let Some(wallet) = wallet.upgrade() else { return };
+        match wallet.record(&id).filter(|record| record.state == State::Pending) {
+            Some(record) => wallet.check_history(record.operation.chain).await,
+            None => return,
+        }
+    }
+}
+
 impl Wallet {
     pub fn record(&self, id: &str) -> Option<Record> {
         self.read(|main| main.history.get(id).cloned())

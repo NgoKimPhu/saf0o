@@ -3,9 +3,9 @@ import "../assets/fonts/Saf0oSans-SemiBold.ttf";
 import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
-import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem,
+import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
     HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage } from "pages.slint";
-export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem }
+export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem }
 
 export component App inherits Window {
     title: "Saf0o";
@@ -25,7 +25,8 @@ export component App inherits Window {
     in property <AccountItem> account;
     in property <[AccountItem]> accounts;
     in-out property <AccountItem> managed;
-    in property <[NetworkItem]> upgrades;
+    in property <[Upgrade]> upgrades;
+    in property <[SignerItem]> signers;
     in property <[AssetItem]> assets;
     in property <[RequestItem]> requests;
     in property <Review> review;
@@ -61,7 +62,9 @@ export component App inherits Window {
     callback manage(AccountItem);
     callback rename(string);
     callback remove();
-    callback next-account();
+    callback next-account(string);
+    callback change-key(string, string, bool);
+    callback use-key(string, string);
     callback downgrade(string);
     callback generate();
     callback import-phrase(string, string, string);
@@ -113,10 +116,10 @@ export component App inherits Window {
         if page == Page.account: AccountPage {
             width: 100%; height: 100%; account: root.managed; upgrades: root.upgrades; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } rename(name) => { root.rename(name); } remove => { root.remove(); }
-            next => { root.next-account(); } downgrade(chain) => { root.downgrade(chain); }
+            next => { root.next-account(root.managed.signer); } change-key(c, k, add) => { root.change-key(c, k, add); } use-key(c, k) => { root.use-key(c, k); } downgrade(chain) => { root.downgrade(chain); }
         }
         if page == Page.add: AddPage {
-            width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind;
+            width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.next-account(id); }
             go(page) => { root.navigate(page); } generate => { root.generate(); } watch(a, n) => { root.watch(a, n); }
             import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
         }

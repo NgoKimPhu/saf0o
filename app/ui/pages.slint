@@ -20,6 +20,9 @@ export struct ActivityItem { id: string, title: string, detail: string, state: s
 export struct AppItem { id: string, name: string, detail: string, blocked: bool }
 export struct Companion { id: string, name: string }
 export struct NetworkItem { id: string, name: string, detail: string, on: bool }
+export struct KeyItem { address: string, name: string, signing: bool, here: bool }
+export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, complete: bool }
+export struct SignerItem { id: string, name: string }
 export struct EndpointItem { id: string, name: string, status: string, on: bool }
 
 component Tabs inherits Rectangle {
@@ -164,10 +167,12 @@ export component AccountsPage inherits VerticalLayout {
 
 export component AccountPage inherits VerticalLayout {
     in property <AccountItem> account;
-    in property <[NetworkItem]> upgrades;
+    in property <[Upgrade]> upgrades;
     in property <string> message;
     in property <bool> busy;
     callback go(Page);
+    callback change-key(string, string, bool);
+    callback use-key(string, string);
     callback rename(string);
     callback remove();
     callback next();
@@ -190,7 +195,23 @@ export component AccountPage inherits VerticalLayout {
                     padding: 14px; spacing: 10px;
                     Label { text: "Smart account on " + chain.name; font-weight: 600; }
                     Paragraph { text: "This account runs contract code there, so it can do several calls at once."; }
-                    Action { small: true; text: "Make it a plain account again"; clicked => { root.downgrade(chain.id); } }
+                    if chain.keys.length > 0: Muted { text: "Other keys with full control"; }
+                    for key in chain.keys: VerticalLayout {
+                        spacing: 6px;
+                        Mono { text: key.name != "" ? key.name : key.address; overflow: elide; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            if key.here: Action { small: true; horizontal-stretch: 1; primary: key.signing; text: key.signing ? "Signs for this account" : "Sign with this key"; clicked => { root.use-key(chain.id, key.signing ? "" : key.address); } }
+                            Action { small: true; horizontal-stretch: 1; text: "Remove key"; ink: Theme.danger; enabled: !busy; clicked => { root.change-key(chain.id, key.address, false); } }
+                        }
+                    }
+                    if chain.known && !chain.complete: Muted { text: "The network did not return the whole history, so keys can be missing here."; wrap: word-wrap; }
+                    if chain.known: HorizontalLayout {
+                        spacing: 8px;
+                        new-key := Field { placeholder: "Address of a key to add"; mono: true; horizontal-stretch: 1; }
+                        VerticalLayout { alignment: end; Action { height: 42px; text: "Add key"; enabled: !busy && new-key.text != ""; clicked => { root.change-key(chain.id, new-key.text, true); } } }
+                    }
+                    Action { small: true; enabled: !busy; text: chain.keys.length > 0 ? "Remove all keys first" : "Make it a plain account again"; clicked => { root.downgrade(chain.id); } }
                 }
             }
             if message != "": Notice { text: message; ink: Theme.danger; }
@@ -214,6 +235,8 @@ export component AddPage inherits VerticalLayout {
     in property <bool> busy;
     in-out property <string> phrase;
     in-out property <AddKind> kind;
+    in property <[SignerItem]> signers;
+    callback next(string);
     callback go(Page);
     callback generate();
     callback import-phrase(string, string, string);
@@ -233,6 +256,9 @@ export component AddPage inherits VerticalLayout {
                 Action { text: "Import a recovery phrase"; clicked => { kind = AddKind.phrase; } }
                 Action { text: "Import a private key"; clicked => { kind = AddKind.key; } }
                 Action { text: "Watch an address"; clicked => { kind = AddKind.watch; } }
+                if signers.length > 0: Divider {}
+                if signers.length > 0: Muted { text: "Next account of a phrase you have"; }
+                for signer in signers: Action { text: signer.name; clicked => { root.next(signer.id); } }
             }
             if kind == AddKind.create: VerticalLayout {
                 spacing: 14px;

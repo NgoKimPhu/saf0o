@@ -9,7 +9,6 @@ use crate::{
     Wallet, chains,
     keys::Secret,
     now_ms,
-    operation::{Mode, Operation},
     rpc::{RpcError, RpcResult},
     signers::Kind,
     state::{Endpoint, Main},
@@ -36,7 +35,7 @@ impl Main {
 
 impl Wallet {
     /// Imports a recovery phrase or a private key and selects its first account. Slow: it hashes the password.
-    pub fn import_secret(&self, secret: Secret, password: &str, name: &str) -> RpcResult<()> {
+    pub fn import_secret(self: &Arc<Self>, secret: Secret, password: &str, name: &str) -> RpcResult<()> {
         let signer = self.signers.add(secret, password)?;
         let first = signer.addresses[0].parse().map_err(|_| failed("Invalid key"))?;
         self.insert_account(first, name, signer.kind, &signer.id);
@@ -45,7 +44,7 @@ impl Wallet {
     }
 
     /// Adds the next unused account of a recovery phrase and selects it.
-    pub fn add_next_account(&self, signer_id: &str) -> RpcResult<()> {
+    pub fn add_next_account(self: &Arc<Self>, signer_id: &str) -> RpcResult<()> {
         let signer = self.signers.list().into_iter().find(|signer| signer.id == signer_id);
         let signer = signer.ok_or_else(|| failed("Unknown signer"))?;
         let next = self.read(|main| {
@@ -58,7 +57,7 @@ impl Wallet {
         Ok(())
     }
 
-    pub fn watch_account(&self, address: &str, name: &str) -> RpcResult<()> {
+    pub fn watch_account(self: &Arc<Self>, address: &str, name: &str) -> RpcResult<()> {
         let address = parse_address(address)?;
         if self.read(|main| main.accounts.contains_key(&id(address))) {
             return Err(failed("This account already exists"));
@@ -103,7 +102,7 @@ impl Wallet {
         (!signer.addresses.iter().any(used)).then_some(signer.id)
     }
 
-    pub fn remove_account(&self, address: &str) -> RpcResult<()> {
+    pub fn remove_account(self: &Arc<Self>, address: &str) -> RpcResult<()> {
         let address = address.to_lowercase();
         if let Some(signer) = self.is_last_of_signer(&address) {
             self.signers.remove(&signer).map_err(|error| failed(format!("Could not delete the key: {error}")))?;
@@ -183,13 +182,6 @@ impl Wallet {
         });
         self.refresh_balances(false).await;
         Ok(())
-    }
-
-    /// Removes the smart account code of an account, so it is a plain account again.
-    pub async fn propose_downgrade(self: &Arc<Self>, chain: u64, account: Address) -> RpcResult<String> {
-        let mut operation = Operation::new(chain, account, vec![]);
-        operation.mode = Mode::Downgrade;
-        self.propose(operation).await
     }
 
     /// Enabled chains on which the account runs smart account code.

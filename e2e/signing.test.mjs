@@ -229,3 +229,48 @@ test('a delegate with unexpected code is not trusted', async () => {
   assert.deepEqual(result, { '0x1': { atomic: { status: 'unsupported' } } })
   assert.equal((await send([{ to: OTHER }], { atomicRequired: true })).error.code, 5760)
 })
+
+test('a suggested token shows its own name and is listed after a yes', async () => {
+  const { getAddress } = electron('ethers')
+  const asset = { type: 'ERC20', options: { address: getAddress('0x' + 'ab'.repeat(20)), symbol: 'FAKE', decimals: 2 } }
+  assert.equal((await request('wallet_watchAsset', { ...asset, type: 'ERC721' })).error.code, -32602)
+  const watched = request('wallet_watchAsset', asset)
+  await until(() => wallet.command('requests'), (list) => list.length)
+  assert.equal(await wallet.command('answer yes'), true)
+  assert.equal((await watched).result, true)
+  await wallet.command('save')
+  const state = JSON.parse(await readFile(path.join(directory, 'state.json')))
+  assert.deepEqual(state.tokens.custom.map(({ symbol, decimals }) => [symbol, decimals]), [['USDX', 6]])
+})
+
+test('assets are listed for the connected account only', async () => {
+  assert.deepEqual(Object.keys((await request('wallet_getAssets', [])).result), ['nativeCurrency', 'erc20'])
+  const { result } = await request('wallet_getAssets', [{ account, chainFilter: ['0x1'], assetTypeFilter: ['native'] }])
+  assert.ok(result['0x1']?.every(({ type }) => type === 'native') ?? true)
+  assert.equal((await request('wallet_getAssets', [{ account: OTHER }])).error.code, 4100)
+  assert.equal((await request('wallet_getAssets', [{ account, extra: 1 }])).error.code, -32602)
+})
+
+test('adding a key says what it means, and active keys are listed', async () => {
+  const { keccak256, readFileSync } = { ...electron('ethers'), ...(await import('node:fs')) }
+  assert.match(await wallet.command(`add-key ${account} ${OTHER}`), /does not run Ambire code/)
+  // Without the real contract code nothing is trusted, so the rest needs that code.
+  const file = path.resolve(import.meta.dirname, 'ambire-code.hex')
+  chain.code[account] = DELEGATED
+  chain.code[AMBIRE.toLowerCase()] = readFileSync(file, 'utf8').trim()
+  assert.equal(keccak256(chain.code[AMBIRE.toLowerCase()]).length, 66)
+  assert.equal(await wallet.command(`add-key ${account} ${OTHER}`), null)
+  const { operation } = await review()
+  assert.match(operation.warnings.join(), /full control/)
+  await wallet.command('decline')
+  chain.privileges[OTHER.slice(2)] = 1
+  assert.deepEqual(await wallet.command(`keys ${account}`), [1, true])
+})
+
+test('switching to an unconnected account offers to connect it', async () => {
+  await wallet.command(`account ${OTHER}`)
+  await until(() => wallet.command('requests'), (list) => list.length === 1)
+  await wallet.command('answer yes')
+  assert.deepEqual((await until(() => request('eth_accounts'), ({ result }) => result.length)).result, [OTHER])
+  await wallet.command(`account ${account}`)
+})

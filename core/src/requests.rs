@@ -6,6 +6,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tokio::sync::oneshot;
 
+use alloy_primitives::Address;
+
 use crate::{
     message::{Message, TypedRequest},
     operation::Operation,
@@ -18,6 +20,11 @@ use crate::{
 pub enum Kind {
     Access(Permission),
     AddChain(NewChain),
+    /// An app suggests to show a token.
+    WatchToken {
+        token: Address,
+        symbol: String,
+    },
     Message(Message),
     TypedData(TypedRequest),
     Operation(Box<Operation>),
@@ -90,6 +97,15 @@ impl Queue {
 
     pub fn list(&self) -> Vec<Pending> {
         self.0.lock().unwrap().iter().map(|entry| entry.request.clone()).collect()
+    }
+
+    /// The request to show first. Apps wait for signatures; access questions can wait.
+    pub fn next(&self) -> Option<Pending> {
+        let list = self.0.lock().unwrap();
+        let open = || list.iter().filter(|entry| !entry.approved).map(|entry| &entry.request);
+        let urgent =
+            |request: &&Pending| matches!(request.kind, Kind::Message(_) | Kind::TypedData(_) | Kind::Operation(_));
+        open().find(urgent).or_else(|| open().next()).cloned()
     }
 
     pub fn get(&self, id: &str) -> Option<Pending> {

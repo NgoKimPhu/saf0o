@@ -9,7 +9,7 @@ const { keccak256 } = electron('ethers')
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null })
+  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [] })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
@@ -25,7 +25,10 @@ const answer = (method, params) => {
     case 'eth_estimateGas':
       if (chain.estimate === 'fail') throw { code: 3, message: 'execution reverted: nope' }
       return chain.estimate
-    case 'eth_call': return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
+    case 'eth_getLogs': return chain.logs
+    case 'eth_call':
+      if (params[0].data.startsWith('0xc066a5b1')) return '0x' + word(chain.privileges[params[0].data.slice(-40)] ?? 0)
+      return params[0].data === '0x95d89b41' ? text('USDX') : params[0].data === '0x313ce567' ? '0x' + word(6) : '0x' + word(0)
     case 'eth_simulateV1':
       if (!chain.simulate) throw { code: -32601, message: 'no such method' }
       return [{ calls: params[0].blockStateCalls[0].calls.map(chain.simulate) }]

@@ -5,6 +5,7 @@ use saf0o_core::{
     Wallet,
     abi::Action,
     accounts::can_sign,
+    ambire::key_change,
     assets::{Holding, format_units},
     chains::Status,
     history::{Record, State, paid_fee},
@@ -17,7 +18,7 @@ use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, App, AppItem, AssetItem, Change, Companion, EndpointItem, Line, NetworkItem, Page,
-    RequestItem, Review,
+    RequestItem, Review, SignerItem,
 };
 
 pub const AUTO_LOCK: [&str; 6] = ["system", "5", "15", "60", "240", "never"];
@@ -103,6 +104,10 @@ pub fn title(main: &Main, operation: &Operation) -> String {
     if operation.replaces.is_some() && call.to == Some(operation.sender) && call.data.is_empty() {
         return "Cancel a pending transaction".into();
     }
+    if let Some((key, added)) = key_change(operation.account, call) {
+        let verb = if added { "Give full control of this account to" } else { "Remove the key" };
+        return format!("{verb} {}", name(key));
+    }
     match (Action::decode(call), call.to) {
         (Some(Action::Transfer { token, to, amount, .. }), _) => {
             format!("Send {} to {}", token_amount(operation, token, amount), name(to))
@@ -139,6 +144,10 @@ fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
         }
         if !call.value.is_zero() {
             lines.push(line("Amount", format!("{} {symbol}", format_units(call.value, decimals)), true));
+        }
+        if let Some((key, added)) = key_change(operation.account, call) {
+            lines.push(line(if added { "New key" } else { "Remove key" }, party(main, key), true));
+            continue;
         }
         match &action {
             Some(Action::Transfer { token, from, to, amount }) => {
@@ -207,6 +216,12 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
                 line("Node", chain.rpc_urls.first().cloned().unwrap_or_default(), true),
                 line("Explorer", chain.block_explorer_urls.first().cloned().unwrap_or_default(), true),
             ]);
+        }
+        Kind::WatchToken { token, symbol } => {
+            (view.title, view.button) = (format!("Show the token {symbol}?").into(), "Show".into());
+            view.access = true;
+            view.lines = model([line("Contract", token.to_string(), true)]);
+            view.notes = model(["Anyone can create a token with this name. Check the contract address.".into()]);
         }
         Kind::Message(message) => {
             (view.title, view.button, view.signs) = ("Sign a message".into(), "Sign".into(), true);
@@ -397,6 +412,16 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         app.set_managed(managed.clone());
     }
     app.set_accounts(model(accounts));
+    let signers = wallet.signers.list().into_iter().filter(|signer| signer.kind == saf0o_core::signers::Kind::Seed);
+    app.set_signers(model(signers.map(|signer| {
+        SignerItem {
+            id: signer.id.into(),
+            name: signer.addresses[0]
+                .parse()
+                .map(|first| party(&main, first).lines().next().unwrap_or_default().into())
+                .unwrap_or_default(),
+        }
+    })));
 
     let mut holdings: Vec<&Holding> = main.holdings.get(&selected).into_iter().flatten().collect();
     holdings.retain(|holding| main.chain(holding.chain).is_some_and(|chain| chain.on));

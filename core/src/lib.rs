@@ -2,6 +2,7 @@
 
 pub mod abi;
 pub mod accounts;
+pub mod ambire;
 pub mod api;
 pub mod assets;
 pub mod chains;

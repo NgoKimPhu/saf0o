@@ -77,7 +77,7 @@ impl Ui {
     /// The same for work that computes for a while, such as hashing a password.
     fn compute<T: Send + 'static>(
         &self,
-        work: impl FnOnce(&Wallet) -> RpcResult<T> + Send + 'static,
+        work: impl FnOnce(&Arc<Wallet>) -> RpcResult<T> + Send + 'static,
         next: impl FnOnce(&Ui, &App, T) + Send + 'static,
     ) {
         let wallet = self.wallet.clone();
@@ -170,6 +170,43 @@ fn place(app: &App) {
     app.window().set_position(PhysicalPosition::new(x, area.y + (area.height - height) / 2));
 }
 
+/// Finds the networks where the managed account runs contract code, and its extra keys there.
+fn load_upgrades(ui: &Ui, app: &App) {
+    let id = app.get_managed().id;
+    let (Ok(address), wallet, weak) = (id.parse::<Address>(), ui.wallet.clone(), ui.app.clone()) else { return };
+    ui.runtime.spawn(async move {
+        let mut found = Vec::new();
+        for chain in wallet.upgraded_chains(address).await {
+            let keys = wallet.account_keys(chain, address).await.ok().flatten();
+            found.push((chain, keys));
+        }
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if app.get_managed().id != id {
+                return;
+            }
+            let upgrade = |(chain, keys): (u64, Option<saf0o_core::ambire::AccountKeys>)| {
+                let (known, keys) = (keys.is_some(), keys.unwrap_or_default());
+                let item = |key: &saf0o_core::ambire::AccountKey| KeyItem {
+                    address: key.address.to_string().into(),
+                    name: wallet.read(|main| main.name_of(key.address).unwrap_or_default().into()),
+                    signing: key.signing,
+                    here: key.here,
+                };
+                Upgrade {
+                    id: chain.to_string().into(),
+                    name: wallet
+                        .read(|main| main.chain(chain).map(|chain| chain.name.as_str().into()))
+                        .unwrap_or_default(),
+                    keys: slint::ModelRc::new(keys.active.iter().map(item).collect::<slint::VecModel<_>>()),
+                    known,
+                    complete: keys.complete,
+                }
+            };
+            app.set_upgrades(slint::ModelRc::new(found.into_iter().map(upgrade).collect::<slint::VecModel<_>>()));
+        });
+    });
+}
+
 fn gwei(text: &str) -> RpcResult<U256> {
     parse_units(text, 9).ok_or_else(|| failed("Enter the fee as a number of gwei"))
 }
@@ -183,6 +220,8 @@ fn connect(app: &App, ui: &Ui) {
                 let $ui = &ui;
                 let Some($app) = ui.app.upgrade() else { return };
                 let _ = &$app;
+                // The wallet starts background tasks.
+                let _runtime = $ui.runtime.enter();
                 $body;
             });
         }};
@@ -199,32 +238,28 @@ fn connect(app: &App, ui: &Ui) {
     });
 
     on!(on_manage, |ui, app, account| {
-        app.set_upgrades(Default::default());
-        let address = account.id.parse::<Address>();
         app.set_managed(account);
+        app.set_upgrades(Default::default());
         ui.go(&app, Page::Account);
-        let (Ok(address), wallet) = (address, ui.wallet.clone()) else { return };
-        let app = ui.app.clone();
-        ui.runtime.spawn(async move {
-            let chains = wallet.upgraded_chains(address).await;
-            let name = |id: u64| wallet.read(|main| main.chain(id).map(|chain| chain.name.clone()).unwrap_or_default());
-            let items: Vec<_> = chains.into_iter().map(|id| (id.to_string(), name(id))).collect();
-            let _ = app.upgrade_in_event_loop(move |app| {
-                let item = |(id, name): (String, String)| NetworkItem {
-                    id: id.into(),
-                    name: name.into(),
-                    ..NetworkItem::default()
-                };
-                app.set_upgrades(slint::ModelRc::new(items.into_iter().map(item).collect::<slint::VecModel<_>>()));
-            });
-        });
+        load_upgrades(ui, &app);
+    });
+    on!(on_change_key, |ui, app, chain, key, add| {
+        let (Ok(account), Ok(chain)) = (app.get_managed().id.parse(), chain.parse()) else { return };
+        let (wallet, key) = (ui.wallet.clone(), ui.recipient(&key));
+        let work = async move { wallet.propose_key(chain, account, key?, add).await };
+        ui.run(work, |ui, app, id| ui.open_review(app, &id));
+    });
+    on!(on_use_key, |ui, app, chain, key| {
+        let (Ok(account), Ok(chain)) = (app.get_managed().id.parse(), chain.parse()) else { return };
+        let (wallet, key) = (ui.wallet.clone(), key.parse().ok());
+        ui.run(async move { wallet.use_key(chain, account, key).await }, |ui, app, ()| load_upgrades(ui, app));
     });
     on!(on_rename, |ui, app, name| ui.wallet.rename_account(&app.get_managed().id, &name));
     on!(on_remove, |ui, app| match ui.wallet.remove_account(&app.get_managed().id) {
         Ok(()) => ui.go(&app, Page::Accounts),
         Err(error) => app.set_message(error.message.into()),
     });
-    on!(on_next_account, |ui, app| match ui.wallet.add_next_account(&app.get_managed().signer) {
+    on!(on_next_account, |ui, app, signer| match ui.wallet.add_next_account(&signer) {
         Ok(()) => ui.go(&app, Page::Home),
         Err(error) => app.set_message(error.message.into()),
     });
@@ -312,6 +347,7 @@ fn connect(app: &App, ui: &Ui) {
                     wallet.answer_access(&id, true, false);
                     return Ok(());
                 }
+                Kind::WatchToken { .. } => return wallet.answer_watch_token(&id).await,
                 Kind::AddChain(_) => return wallet.answer_add_chain(&id, true).await.map_err(failed),
                 _ => {}
             }
@@ -326,8 +362,8 @@ fn connect(app: &App, ui: &Ui) {
             }
         };
         // The next request opens by itself. Otherwise the panel goes back to where the user was.
-        ui.run(work, |ui, app, ()| match ui.wallet.requests.list().first() {
-            Some(next) => ui.open_review(app, &next.id.clone()),
+        ui.run(work, |ui, app, ()| match ui.wallet.requests.next() {
+            Some(next) => ui.open_review(app, &next.id),
             None => ui.go(app, Page::Home),
         });
     });
@@ -392,10 +428,7 @@ fn connect(app: &App, ui: &Ui) {
         view::refresh(&app, &ui.wallet);
         place(&app);
     });
-    on!(on_set_network, |ui, app, id, on| {
-        let _guard = ui.runtime.enter();
-        ui.wallet.set_chain_enabled(id.parse().unwrap_or_default(), on)
-    });
+    on!(on_set_network, |ui, app, id, on| { ui.wallet.set_chain_enabled(id.parse().unwrap_or_default(), on) });
     on!(on_open_network, |ui, app, network| {
         app.set_network(network);
         ui.go(&app, Page::Network);
@@ -405,11 +438,9 @@ fn connect(app: &App, ui: &Ui) {
         ui.run(async move { wallet.add_endpoint(chain, &url).await }, |_, _, ()| {});
     });
     on!(on_set_endpoint, |ui, app, id, on| {
-        let _guard = ui.runtime.enter();
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, Some(on))
     });
     on!(on_remove_endpoint, |ui, app, id| {
-        let _guard = ui.runtime.enter();
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, None)
     });
     on!(on_add_token, |ui, app, index, address| {
@@ -437,7 +468,7 @@ async fn follow(ui: Ui) {
         let shared = ui.clone();
         let _ = ui.app.upgrade_in_event_loop(move |app| {
             let pairing = shared.wallet.pairing_candidate().is_some();
-            if asked && let Some(request) = shared.wallet.requests.list().first() {
+            if asked && let Some(request) = shared.wallet.requests.next() {
                 // Do not take the screen away from a review that is open already.
                 let open = app.get_page() == Page::Review && app.window().is_visible();
                 if !open {
