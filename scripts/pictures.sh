@@ -10,7 +10,7 @@ if ! pkg-config --exists fontconfig; then
   printf 'Name: fontconfig\nDescription: shim\nVersion: 2.13\nLibs: -L%s -lfontconfig\n' "$shim" > "$shim/fontconfig.pc"
   export PKG_CONFIG_PATH="$shim"
 fi
-cargo build -q --offline -p saf0o-native
+cargo build -q --offline -p saf0o
 cargo build -q --offline -p saf0o-core --example headless
 work=$(mktemp -d)
 trap 'rm -r "$work"' EXIT
@@ -23,5 +23,5 @@ node -e '
   state.observedTokenApprovals = [{ id, ...entry, transactionHash: "0x" + "0".repeat(64), observedAt: Date.now() }]
   fs.writeFileSync(file, JSON.stringify(state))' "$work/profile/state.json"
 mkdir -p "$1"
-SAF0O_PICTURES="$1" timeout 60 xvfb-run -a -s "-screen 0 1280x1000x24" ./target/debug/saf0o-native "$work/profile" "$work/none"
+SAF0O_PICTURES="$1" timeout 60 xvfb-run -a -s "-screen 0 1280x1000x24" ./target/debug/saf0o "$work/profile" "$work/none"
 cat "$work/profile/log.txt"

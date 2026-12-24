@@ -15,12 +15,9 @@ pub fn profile(name: &str) -> PathBuf {
     base.join(name)
 }
 
-/// The place of this app's own profile. Under the name of the Electron app it is that app's next version, and keeps
-/// its files in a folder of the same profile. Under another name it is a trial next to it, so the first start as the
-/// real one takes over the newest state of the Electron app and not an old copy.
-pub fn own_profile(program: &std::path::Path) -> PathBuf {
-    let replaces = program.file_stem().is_some_and(|name| name.eq_ignore_ascii_case("saf0o"));
-    if replaces { profile("saf0o").join("native") } else { profile("saf0o-native") }
+/// The place of this app's own profile: a folder in the one of the Electron app, whose files stay as they are.
+pub fn own_profile() -> PathBuf {
+    profile("saf0o").join("native")
 }
 
 /// Opens a web page. The address can come from a network an app suggested, so only https is allowed.
@@ -632,14 +629,5 @@ mod tests {
         let numbers: Vec<_> = codes.chain((1..=12).map(|key| format!("F{key}"))).map(|code| mac_key(&code)).collect();
         assert!(numbers.iter().all(Option::is_some));
         assert_eq!(numbers.iter().collect::<std::collections::HashSet<_>>().len(), numbers.len());
-    }
-
-    #[test]
-    fn a_trial_never_writes_into_the_profile_of_the_real_app() {
-        let old = profile("saf0o");
-        assert!(own_profile("somewhere/Saf0o.exe".as_ref()).starts_with(&old));
-        // The Electron app keeps its own files directly there.
-        assert_ne!(own_profile("somewhere/Saf0o.exe".as_ref()), old);
-        assert!(!own_profile("somewhere/saf0o-native.exe".as_ref()).starts_with(&old));
     }
 }

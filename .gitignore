@@ -1,1 +1,20 @@
 /target
+# Left by the Electron app in existing checkouts. The tests use node_modules.
+/node_modules
+/bundle
+/compiled
+/compiled-bundle
+/dist
+/sourcemaps
+/config.json
+# Private notes
+/NOTES.md
+/PLAN.md
+/DESIGN.md
+/IMAGE_GEN.md
+/TODOS.md
+/.claude/
+/.wt/
+/.parcel-cache
+/.fc-*.log
+/test/**/.userData

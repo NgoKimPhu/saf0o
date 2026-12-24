@@ -1292,7 +1292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Asked now: on Linux the answer follows the file when an update renames it.
     let program = std::env::current_exe()?;
     let mut arguments = std::env::args_os().skip(1);
-    let folder = arguments.next().map_or_else(|| platform::own_profile(&program), PathBuf::from);
+    let folder = arguments.next().map_or_else(platform::own_profile, PathBuf::from);
     let old = arguments.next().map_or_else(|| platform::profile("saf0o"), PathBuf::from);
     fs::create_dir_all(&folder)?;
     let lock = fs::File::create(folder.join("lock"))?;

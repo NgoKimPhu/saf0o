@@ -44,10 +44,10 @@ before(async () => {
   await writeFile(file, JSON.stringify(pointAt(JSON.parse(await readFile(file)), server)))
   screen = spawn('Xvfb', [DISPLAY, '-screen', '0', '1280x1000x24'], { stdio: 'ignore' })
   await pause(500)
-  app = spawn(target('saf0o-native'), [directory, path.join(directory, 'none')], { env, stdio: 'ignore' })
+  app = spawn(target('saf0o'), [directory, path.join(directory, 'none')], { env, stdio: 'ignore' })
   window = await until(() => {
     try {
-      return xdo('search', '--name', '^Saf0o$').split('\n')[0]
+      return xdo('search', '--onlyvisible', '--name', '^Saf0o$').split('\n')[0]
     } catch {
       return null
     }
@@ -103,7 +103,7 @@ test('the first start takes over the profile of the Electron app without a quest
   const config = JSON.stringify({ main: { __: { 77: { main: { ...state, _version: 77 } } } } })
   await mkdir(old)
   await writeFile(path.join(old, 'config.json'), config)
-  const updated = spawn(target('saf0o-native'), [fresh, old], { env, stdio: 'ignore' })
+  const updated = spawn(target('saf0o'), [fresh, old], { env, stdio: 'ignore' })
   const taken = await until(async () => {
     const text = await readFile(path.join(fresh, 'state.json'), 'utf8').catch(() => null)
     return text && JSON.parse(text)

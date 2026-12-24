@@ -1,6 +1,6 @@
 // Writes core/tests/fixtures/ambire.json from the Electron app's encoder. Usage: node scripts/ambire-vectors.cjs <saf0o>
 const path = require('path')
-const root = path.resolve(process.argv[2] || '../saf0o')
+const root = path.resolve(process.argv[2]) // a built checkout of the tag `electron`
 const ambire = require(path.join(root, 'compiled/main/eip7702/ambire.js'))
 const { Interface } = require(require.resolve('ethers', { paths: [root] }))
 const to = (byte) => '0x' + byte.repeat(20)

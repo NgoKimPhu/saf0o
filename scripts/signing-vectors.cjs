@@ -2,7 +2,7 @@
 // Usage: node scripts/signing-vectors.cjs <saf0o checkout, compiled>
 const path = require('path')
 const fs = require('fs')
-const root = path.resolve(process.argv[2] || '../saf0o')
+const root = path.resolve(process.argv[2]) // a built checkout of the tag `electron`
 const compiled = (file) => require(path.join(root, 'compiled', file))
 process.send = () => {}
 const Worker = compiled('main/signers/hot/HotSigner/worker.js')

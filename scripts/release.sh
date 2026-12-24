@@ -10,9 +10,9 @@ version=$(sed -n 's/^version = "\(.*\)"/\1/p' app/Cargo.toml)
 out=target/release-files
 SAF0O_UPDATE_KEY=$(openssl pkey -in "$key" -pubout -outform DER | tail -c 32 | base64)
 export SAF0O_UPDATE_KEY
-cargo build --release --locked -p saf0o-native --target x86_64-pc-windows-gnu
+cargo build --release --locked -p saf0o --target x86_64-pc-windows-gnu
 rm -rf "$out"; mkdir -p "$out"
-cp target/x86_64-pc-windows-gnu/release/saf0o-native.exe "$out/saf0o-windows-x86_64.exe"
+cp target/x86_64-pc-windows-gnu/release/saf0o.exe "$out/saf0o-windows-x86_64.exe"
 sum=$(sha256sum "$out/saf0o-windows-x86_64.exe" | cut -d ' ' -f 1)
 size=$(wc -c < "$out/saf0o-windows-x86_64.exe")
 printf '{"app":"saf0o","version":"%s","files":{"windows-x86_64":{"name":"saf0o-windows-x86_64.exe","size":%s,"sha256":"%s"}}}\n' \

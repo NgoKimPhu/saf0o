@@ -1,15 +1,26 @@
-# saf0o-native
+# AGENTS.md: saf0o desktop
 
-Start here, then `PORTING.md` for what to do next.
+A desktop EVM wallet in Rust and Slint. Start here, then `PORTING.md`. The browser extension is a separate repo,
+`saf0o-companion`.
 
-Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/plans/native-migration.md`.
+It replaced the Electron app, a fork of jorphex/wren, on 2026-12-24. That app is the tag `electron` and everything before it
+in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.md` there explain why it did things.
+
+## Conventions
+- One topic per commit, subject prefix `saf0o: `. Each commit carries a test that fails without the change and says why.
+- Push `main` after verified work without asking (owner's standing approval). Never push `upstream` or other branches.
+- After verified work also do the local install: `scripts/install.sh`. The owner approved force-killing a running app for it:
+  `taskkill.exe /F /IM Saf0o.exe`, exact image name only. From WSL use `/mnt/c/Windows/System32/tasklist.exe`.
+- Dependency changes need the owner's approval.
+- The repo is public: never commit anything private. The update key stays in `~/.config/saf0o-release/`.
 
 ## Layout
 - `core/`: wallet logic, no UI. `core/examples/headless.rs` drives it over stdin for tests; never give it a real profile.
 - `app/`: the Slint app. `src/view.rs` turns the wallet's state into what the screens show, `src/main.rs` handles what the user
-  does, `src/platform.rs` holds the Windows calls. The profile is `saf0o-native` next to the Electron app's `saf0o`.
-  `saf0o-native <profile> <old profile>` overrides both folders, for tests.
-- `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws` from `../saf0o`.
+  does, `src/platform.rs` holds the Windows calls. The profile is the folder `native` in the
+  Electron app's profile `saf0o`, whose own files stay untouched. `saf0o <profile> <old profile>` overrides both folders, for tests.
+- `e2e/`: `node --test e2e/*.test.mjs`. Uses the companion's real client code from `../saf0o-companion` and `ws`, `ethers` and
+  Ledger's library from `../saf0o/node_modules`, which the Electron app left there. If it is gone: `pnpm install` in a checkout of `electron`.
   Build the binary first: `cargo build -p saf0o-core --example headless`.
 
 - `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
@@ -17,6 +28,7 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 
 ## Rules
 - The profile JSON keeps the Electron app's `main` shape, and unknown fields are preserved.
+- Protocol names with `saf0o-native` in them are fixed: local programs use them.
 - Protocol bytes must match the companion: `core/tests/fixtures/v3-transcript.json` is the shared fixture.
 - Scan every new crate first (OSV, release at least 14 days old). Never sign with `k256` or `p256` 0.13: their
   `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
@@ -38,5 +50,7 @@ Rust + Slint rewrite of the saf0o desktop wallet. Plan: `~/.cache/saf0o-check/pl
 See `PORTING.md`: the ordered checklist.
 
 ## Known limits
+- Messages and typed data cannot be signed with an added Ambire key; transactions can. The contract accepts such a key only
+  through a protected signature mode, and the app must then verify through EIP-1271.
 - macOS: panel, global shortcut, lock before the sleep and menu-bar gas price are only type-checked on Linux. Nobody ran them on a Mac.
 - Not yet tried by a person on Windows: panel position, shortcut, hiding on focus loss, tray menu, lock before sleep.

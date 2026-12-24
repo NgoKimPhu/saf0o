@@ -2,15 +2,15 @@
 
 Owner's decisions, 2026-12-24: port **all** features, and add Ledger and Trezor (there is no device here, so test against
 recorded exchanges or an emulator and say that no real device was used). Still dropped, by an earlier decision: Lattice and
-embedded dapp windows. Unlisted things in `../saf0o` count too: the list comes from its folders and store keys, not from a
-line-by-line read. Paths are in `../saf0o`. Read the source and its entry in `PATCHES.md` first, carry security rules over as
+embedded dapp windows. Unlisted things in the Electron app count too: the list comes from its folders and store keys, not from a
+line-by-line read. Paths are in the tag `electron`. Read the source and its entry in `PATCHES.md` first, carry security rules over as
 tests, then tick the item.
 
 ## 0. Defects in what exists, found by reading the code. Fix first
 - [x] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
 - [x] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
 - [x] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
-- [ ] On Windows it starts and shows the panel, and nobody has used it yet. See "Known limits" in `NOTES.md`. Measured on
+- [ ] On Windows it starts and shows the panel, and nobody has used it yet. See "Known limits" in `AGENTS.md`. Measured on
       2026-12-24 with `scripts/measure.ps1`, window open, one watched account: 8.7 MB private, 63 MB working set, 0 % CPU over
       30 s (limits: 60 MB, 0.1 % of a core). Hidden (`-Hide`): 9.2 MB private, 65 MB working set, 0 % CPU. macOS showed 0.3 % with the window open.
 
@@ -84,23 +84,21 @@ device: an owner of one must try it first. No new crate was needed.
 ## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
 - [x] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
       untouched until the owner says otherwise. Show the user only what could not be read
-- [x] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working:
-      `scripts/replace.sh`. As `Saf0o.exe` it keeps its files in `saf0o/native` of the old profile, so its first start takes over
-      the newest state. As `saf0o-native.exe` it is a trial with a profile of its own (`platform::own_profile`)
+- [x] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working. Its files
+      are in `saf0o/native` of the old profile, and the first start takes over the newest state
 - [x] Every old setting is either used or listed here as dropped (compared with `main/store/state/index.ts`). Dropped, besides
       the ones above: `mute.*` (dialogs that do not exist here), `lattice*`, `hardwareDerivation` and `ledger.liveAccountLimit` (the page shows five accounts and has a "Next" button)
 
-The switch itself waits for the owner: run `scripts/replace.sh`. It keeps the Electron app in `Saf0o.electron`.
+The switch was made on 2026-12-24, in the repo and on the owner's computer. `scripts/install.sh` kept the Electron app in
+`Saf0o.electron`.
 
 ## Working notes
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
 - Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
 - Full check: `scripts/check.sh`, about 45 s. It runs lint (Linux, Windows, macOS), unit tests and `e2e/` at the same time. Lint has its own folders,
   such as `target/clippy`: the first run there compiles everything and takes 3 min.
-- Windows release: `cargo build --release -p saf0o-native --target x86_64-pc-windows-gnu`, about 2 min. Copy the exe to
-  `/mnt/c/Users/phu/Saf0o-native/`. Its profile is `%APPDATA%\\saf0o-native`.
+- Windows build and install: `scripts/install.sh`, about 5 min. Signed release: `scripts/release.sh`.
 - If WSL cannot start Windows programs ("UtilAcceptVsock ... accept4 failed 110"), wait: it recovered by itself on 2026-12-24.
   Do not run `wsl --shutdown`: other sessions run here. Ask the owner.
-- This code lives on the branch `native` of `NgoKimPhu/saf0o` (owner, 2026-12-24: no repo of its own). `main` there is still
-  the Electron app. A push to `native` runs the macOS workflow. The repo is public: never commit anything private.
+- macOS CI: `gh workflow run macos.yml`. GitHub often has no free Mac for it (about 1 in 10 works, says the owner).
 - Callbacks from the window run outside tokio. The `on!` macro in `app/src/main.rs` enters the runtime; keep it that way.
