@@ -1234,6 +1234,26 @@ impl log::Log for FileLog {
     fn flush(&self) {}
 }
 
+/// The fee a transaction on Ethereum pays now, in gwei, for the menu bar of macOS.
+// ponytail: asks every 15 s, so the setting takes as long to show.
+async fn show_gas(wallet: Arc<Wallet>, tray: slint::Weak<Tray>) {
+    loop {
+        let on = wallet.read(|main| main.rest.get("menubarGasPrice").is_some_and(|on| on == true));
+        let fees = if on && wallet.chains.is_connected(1) { wallet.chains.fees(1).await.ok() } else { None };
+        let text = fees.map(|fees| gas_text(fees.max)).unwrap_or_default();
+        if tray.upgrade_in_event_loop(move |tray| tray.set_gas(text.into())).is_err() {
+            return;
+        }
+        tokio::time::sleep(Duration::from_secs(15)).await;
+    }
+}
+
+/// Whole gwei, and one digit more below ten.
+fn gas_text(fee: U256) -> String {
+    let gwei = fee.saturating_to::<u64>() as f64 / 1e9;
+    if gwei < 9.95 { format!("{gwei:.1}") } else { format!("{gwei:.0}") }
+}
+
 /// Hides the panel when the user works in another window.
 fn watch_focus(ui: &Ui) -> slint::Timer {
     let ui = ui.clone();
@@ -1272,7 +1292,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Asked now: on Linux the answer follows the file when an update renames it.
     let program = std::env::current_exe()?;
     let mut arguments = std::env::args_os().skip(1);
-    let folder = arguments.next().map_or_else(|| platform::profile("saf0o-native"), PathBuf::from);
+    let folder = arguments.next().map_or_else(|| platform::own_profile(&program), PathBuf::from);
     let old = arguments.next().map_or_else(|| platform::profile("saf0o"), PathBuf::from);
     fs::create_dir_all(&folder)?;
     let lock = fs::File::create(folder.join("lock"))?;
@@ -1288,7 +1308,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(2).enable_all().build()?;
     let app = App::new()?;
     let tray = Tray::new()?;
-    app.set_panel(cfg!(windows));
+    app.set_panel(view::PANEL);
     app.set_version(slint::format!("Version {VERSION}"));
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
@@ -1302,6 +1322,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         Rc::new(move || {
             let Some(app) = weak.upgrade() else { return Ok(()) };
             let ui = start(&app, &tray, &handle, &folder)?;
+            if cfg!(target_os = "macos") {
+                handle.spawn(show_gas(ui.wallet.clone(), tray.as_weak()));
+            }
             ui.go(&app, Page::Home);
             ui.show();
             #[cfg(debug_assertions)]

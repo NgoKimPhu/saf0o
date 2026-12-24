@@ -344,6 +344,9 @@ export component Tray inherits SystemTrayIcon {
         : icon-size <= 40 ? @image-url("../assets/tray/40.png")
         : @image-url("../assets/tray/48.png");
     tooltip: "Saf0o";
+    /// macOS shows it next to the icon.
+    in property <string> gas;
+    title: gas;
     callback toggle();
     callback lock();
     callback quit();

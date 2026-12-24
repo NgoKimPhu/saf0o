@@ -8,6 +8,17 @@ trap 'rm -r "$logs"' EXIT
 CARGO_TARGET_DIR=target/clippy cargo clippy -q --offline --workspace --all-targets -- -D warnings > "$logs/clippy" 2>&1 & clippy=$!
 # The Windows code does not compile on Linux otherwise.
 CARGO_TARGET_DIR=target/clippy-windows cargo clippy -q --offline --workspace --target x86_64-pc-windows-gnu -- -D warnings > "$logs/clippy-windows" 2>&1 & windows=$!
+# The same for macOS, when its Rust library is installed. Nothing is linked, so stand-ins for Apple's C tools do.
+apple=
+if rustup target list --installed | grep -q aarch64-apple-darwin; then
+  mkdir -p target/mac-tools
+  printf '#!/bin/sh\nfor a; do [ "$last" = -o ] && : > "$a"; last=$a; done\nexit 0\n' > target/mac-tools/cc
+  printf '#!/bin/sh\nfor a; do case $a in *.a) : > "$a";; esac; done\nexit 0\n' > target/mac-tools/ar
+  chmod +x target/mac-tools/*
+  SDKROOT=/ CC_aarch64_apple_darwin="$PWD/target/mac-tools/cc" CXX_aarch64_apple_darwin="$PWD/target/mac-tools/cc" \
+    AR_aarch64_apple_darwin="$PWD/target/mac-tools/ar" CARGO_TARGET_DIR=target/clippy-macos \
+    cargo clippy -q --offline --workspace --target aarch64-apple-darwin -- -D warnings > "$logs/clippy-macos" 2>&1 & apple=$!
+fi
 cargo fmt --all --check > "$logs/format" 2>&1 & format=$!
 failed=0
 report() { if wait "$2"; then echo "ok: $1"; else failed=1; echo "FAILED: $1"; tail -60 "$logs/$1"; fi; }
@@ -23,4 +34,5 @@ fi
 report format $format
 report clippy $clippy
 report clippy-windows $windows
+if [ -n "$apple" ]; then report clippy-macos $apple; else echo "skipped: clippy-macos (rustup target add aarch64-apple-darwin)"; fi
 exit $failed

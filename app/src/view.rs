@@ -33,6 +33,8 @@ pub const TRANSPARENCY: [u8; 4] = [0, 30, 60, 100];
 /// Sorted by name, as `settings` compares them.
 pub const SHORTCUT_KEYS: [&[&str]; 5] =
     [&["Meta"], &["Alt", "Control"], &["Control", "Shift"], &["Alt", "Shift"], &["Alt", "Control", "Shift"]];
+/// Whether the wallet is a panel at the edge of the screen, or else a plain window.
+pub const PANEL: bool = cfg!(any(windows, target_os = "macos"));
 pub const AUTO_LOCK: [&str; 6] = ["system", "5", "15", "60", "240", "never"];
 
 fn model<T: Clone + 'static>(items: impl IntoIterator<Item = T>) -> ModelRc<T> {
@@ -836,7 +838,9 @@ fn settings(main: &Main, shortcut: &Value) -> Settings {
         launch: on("launch", false),
         scale: SCALES.iter().position(|option| Some(*option) == scale).unwrap_or(0) as i32,
         transparency: TRANSPARENCY.iter().rposition(|option| u64::from(*option) <= faded).unwrap_or(0) as i32,
-        windows: cfg!(windows),
+        panel: PANEL,
+        mac: cfg!(target_os = "macos"),
+        menubar_gas: on("menubarGasPrice", false),
         shortcut: shortcut["enabled"] != false,
         // An unusual combination from the old app keeps working; the list just shows nothing for it.
         shortcut_keys: SHORTCUT_KEYS.iter().position(same).map_or(-1, |index| index as i32),

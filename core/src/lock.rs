@@ -143,7 +143,7 @@ mod system {
 
 #[cfg(target_os = "macos")]
 mod system {
-    use std::{ffi::c_void, time::Duration};
+    use std::{ffi::c_void, sync::OnceLock, time::Duration};
 
     #[link(name = "CoreGraphics", kind = "framework")]
     unsafe extern "C" {
@@ -180,8 +180,70 @@ mod system {
         }
     }
 
-    // ponytail: locks within 5 s after waking up; IORegisterForSystemPower would lock before the sleep.
-    pub fn before_sleep(_: fn()) {}
+    const CAN_SLEEP: u32 = 0xe000_0270;
+    const WILL_SLEEP: u32 = 0xe000_0280;
+
+    type OnPower = extern "C" fn(*mut c_void, u32, u32, *mut c_void);
+
+    #[link(name = "IOKit", kind = "framework")]
+    unsafe extern "C" {
+        fn IORegisterForSystemPower(
+            data: *mut c_void,
+            port: *mut *mut c_void,
+            callback: OnPower,
+            notifier: *mut u32,
+        ) -> u32;
+        fn IONotificationPortGetRunLoopSource(port: *mut c_void) -> *mut c_void;
+        fn IOAllowPowerChange(connection: u32, change: isize) -> i32;
+    }
+    #[link(name = "CoreFoundation", kind = "framework")]
+    unsafe extern "C" {
+        static kCFRunLoopDefaultMode: *const c_void;
+        fn CFRunLoopGetCurrent() -> *mut c_void;
+        fn CFRunLoopAddSource(run_loop: *mut c_void, source: *mut c_void, mode: *const c_void);
+        fn CFRunLoopRun();
+    }
+
+    /// What to do before the sleep, and the connection to the power manager.
+    static RUN: OnceLock<fn()> = OnceLock::new();
+    static CONNECTION: OnceLock<u32> = OnceLock::new();
+
+    extern "C" fn on_power(_: *mut c_void, _: u32, message: u32, change: *mut c_void) {
+        if message == WILL_SLEEP
+            && let Some(run) = RUN.get()
+        {
+            run();
+        }
+        // macOS waits for this answer, up to 30 s.
+        if (message == WILL_SLEEP || message == CAN_SLEEP)
+            && let Some(connection) = CONNECTION.get()
+        {
+            // SAFETY: the number of this change, as the system gave it.
+            unsafe { IOAllowPowerChange(*connection, change as isize) };
+        }
+    }
+
+    pub fn before_sleep(run: fn()) {
+        if RUN.set(run).is_err() {
+            return;
+        }
+        std::thread::spawn(|| {
+            let (mut port, mut notifier) = (std::ptr::null_mut(), 0);
+            // SAFETY: both out parameters live until the call returns. The callback runs only inside CFRunLoopRun, on
+            // this thread, after CONNECTION is set. Nothing is released, because this goes on as long as the app.
+            unsafe {
+                let connection = IORegisterForSystemPower(std::ptr::null_mut(), &mut port, on_power, &mut notifier);
+                if connection == 0 {
+                    log::warn!("could not listen for sleep");
+                    return;
+                }
+                let _ = CONNECTION.set(connection);
+                let source = IONotificationPortGetRunLoopSource(port);
+                CFRunLoopAddSource(CFRunLoopGetCurrent(), source, kCFRunLoopDefaultMode);
+                CFRunLoopRun();
+            }
+        });
+    }
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]

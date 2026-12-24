@@ -15,6 +15,14 @@ pub fn profile(name: &str) -> PathBuf {
     base.join(name)
 }
 
+/// The place of this app's own profile. Under the name of the Electron app it is that app's next version, and keeps
+/// its files in a folder of the same profile. Under another name it is a trial next to it, so the first start as the
+/// real one takes over the newest state of the Electron app and not an old copy.
+pub fn own_profile(program: &std::path::Path) -> PathBuf {
+    let replaces = program.file_stem().is_some_and(|name| name.eq_ignore_ascii_case("saf0o"));
+    if replaces { profile("saf0o").join("native") } else { profile("saf0o-native") }
+}
+
 /// Opens a web page. The address can come from a network an app suggested, so only https is allowed.
 pub fn open_link(url: &str) {
     if !url.starts_with("https://") || url.contains(|c: char| c.is_whitespace() || c.is_control()) {
@@ -23,12 +31,13 @@ pub fn open_link(url: &str) {
     system::open(url);
 }
 
-#[cfg(test)]
+#[cfg(not(windows))]
+pub use panel::{foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+#[cfg(all(test, windows))]
 pub use system::is_key;
-pub use system::{
-    choose_file, foreground_is_ours, mouse_at_edge, notify, set_transparency, start_with_computer, tray_icon_size,
-    use_shortcut, work_area,
-};
+pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
+#[cfg(windows)]
+pub use system::{foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
 
 pub struct Area {
     pub x: i32,
@@ -344,8 +353,6 @@ mod system {
 // ponytail: a normal window without a global shortcut; a Mac panel needs AppKit calls and a Mac to try them on.
 #[cfg(not(windows))]
 mod system {
-    use super::Area;
-
     pub fn open(url: &str) {
         let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         let _ = std::process::Command::new(program).arg(url).spawn();
@@ -376,29 +383,6 @@ mod system {
     pub fn tray_icon_size() -> Option<i32> {
         None
     }
-
-    pub fn work_area() -> Option<Area> {
-        None
-    }
-
-    pub fn foreground_is_ours() -> bool {
-        true
-    }
-
-    pub fn use_shortcut(_: &serde_json::Value, _: impl Fn() + Send + 'static) -> bool {
-        true
-    }
-
-    #[cfg(test)]
-    pub fn is_key(_: &str) -> bool {
-        true
-    }
-
-    pub fn mouse_at_edge(_: bool) -> bool {
-        false
-    }
-
-    pub fn set_transparency(_: u8) {}
 
     /// Clicks do nothing here: neither tool reports them.
     pub fn notify(text: &str, _: impl FnOnce() + Send + 'static) {
@@ -437,5 +421,225 @@ mod system {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
             _ => Ok(()),
         }
+    }
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+mod panel {
+    use super::Area;
+
+    pub fn work_area() -> Option<Area> {
+        None
+    }
+
+    pub fn foreground_is_ours() -> bool {
+        true
+    }
+
+    pub fn use_shortcut(_: &serde_json::Value, _: impl Fn() + Send + 'static) -> bool {
+        true
+    }
+
+    pub fn mouse_at_edge(_: bool) -> bool {
+        false
+    }
+
+    pub fn set_transparency(_: u8) {}
+}
+
+/// The number macOS has for the place of a key. From `HIToolbox/Events.h`.
+#[cfg(any(test, target_os = "macos"))]
+fn mac_key(code: &str) -> Option<u32> {
+    #[rustfmt::skip]
+    const KEYS: [(&str, u32); 60] = [
+        ("KeyA", 0), ("KeyS", 1), ("KeyD", 2), ("KeyF", 3), ("KeyH", 4), ("KeyG", 5), ("KeyZ", 6), ("KeyX", 7),
+        ("KeyC", 8), ("KeyV", 9), ("KeyB", 11), ("KeyQ", 12), ("KeyW", 13), ("KeyE", 14), ("KeyR", 15),
+        ("KeyY", 16), ("KeyT", 17), ("Digit1", 18), ("Digit2", 19), ("Digit3", 20), ("Digit4", 21), ("Digit6", 22),
+        ("Digit5", 23), ("Equal", 24), ("Digit9", 25), ("Digit7", 26), ("Minus", 27), ("Digit8", 28),
+        ("Digit0", 29), ("BracketRight", 30), ("KeyO", 31), ("KeyU", 32), ("BracketLeft", 33), ("KeyI", 34),
+        ("KeyP", 35), ("KeyL", 37), ("KeyJ", 38), ("Quote", 39), ("KeyK", 40), ("Semicolon", 41), ("Backslash", 42),
+        ("Comma", 43), ("Slash", 44), ("KeyN", 45), ("KeyM", 46), ("Period", 47), ("Space", 49), ("Backquote", 50),
+        ("F5", 96), ("F6", 97), ("F7", 98), ("F3", 99), ("F8", 100), ("F9", 101), ("F11", 103), ("F10", 109),
+        ("F12", 111), ("F4", 118), ("F2", 120), ("F1", 122),
+    ];
+    KEYS.iter().find(|(name, _)| *name == code).map(|(_, number)| *number)
+}
+
+#[cfg(all(test, not(windows)))]
+pub fn is_key(code: &str) -> bool {
+    mac_key(code).is_some()
+}
+
+// ponytail: type-checked on Linux only; nobody ran it on a Mac yet. See `NOTES.md`.
+#[cfg(target_os = "macos")]
+mod panel {
+    use std::{cell::RefCell, ffi::c_void, ptr};
+
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::{NSApplication, NSEvent, NSScreen};
+    use serde_json::Value;
+
+    use super::{Area, mac_key};
+
+    /// The screen with the menu bar.
+    fn screen() -> Option<objc2::rc::Retained<NSScreen>> {
+        NSScreen::screens(MainThreadMarker::new()?).firstObject()
+    }
+
+    /// That screen without the menu bar and the dock, in physical pixels from its top left.
+    pub fn work_area() -> Option<Area> {
+        let screen = screen()?;
+        let (all, free, scale) = (screen.frame(), screen.visibleFrame(), screen.backingScaleFactor());
+        // Apple counts from the bottom.
+        let top = all.size.height - free.origin.y - free.size.height;
+        let pixels = |points: f64| (points * scale) as i32;
+        let (width, height) = (pixels(free.size.width), pixels(free.size.height));
+        Some(Area { x: pixels(free.origin.x), y: pixels(top), width, height })
+    }
+
+    pub fn foreground_is_ours() -> bool {
+        MainThreadMarker::new().is_some_and(|main| NSApplication::sharedApplication(main).isActive())
+    }
+
+    /// Whether the mouse touches the side of the screen where the panel opens.
+    pub fn mouse_at_edge(left: bool) -> bool {
+        let mouse = NSEvent::mouseLocation();
+        screen().is_some_and(|screen| {
+            let (from, size) = (screen.frame().origin, screen.frame().size);
+            let edge = if left { from.x..from.x + 2.0 } else { from.x + size.width - 2.0..from.x + size.width };
+            edge.contains(&mouse.x) && (from.y..from.y + size.height).contains(&mouse.y)
+        })
+    }
+
+    /// Fades the whole window, text too, so the highest setting stays readable.
+    pub fn set_transparency(percent: u8) {
+        let Some(main) = MainThreadMarker::new() else { return };
+        for window in NSApplication::sharedApplication(main).windows() {
+            // The icon in the menu bar has a window too, but no title.
+            if window.title().length() > 0 {
+                window.setAlphaValue(1.0 - f64::from(percent.min(100)) * 80.0 / 25_500.0);
+            }
+        }
+    }
+
+    #[repr(C)]
+    struct KeyId {
+        signature: u32,
+        id: u32,
+    }
+
+    #[repr(C)]
+    struct EventKind {
+        class: u32,
+        kind: u32,
+    }
+
+    type Handler = extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32;
+
+    #[link(name = "Carbon", kind = "framework")]
+    unsafe extern "C" {
+        fn GetApplicationEventTarget() -> *mut c_void;
+        fn InstallEventHandler(
+            target: *mut c_void,
+            handler: Handler,
+            count: usize,
+            kinds: *const EventKind,
+            data: *mut c_void,
+            installed: *mut *mut c_void,
+        ) -> i32;
+        fn RegisterEventHotKey(
+            key: u32,
+            modifiers: u32,
+            id: KeyId,
+            target: *mut c_void,
+            options: u32,
+            registered: *mut *mut c_void,
+        ) -> i32;
+        fn UnregisterEventHotKey(registered: *mut c_void) -> i32;
+    }
+
+    #[derive(Default)]
+    struct Shortcut {
+        registered: Option<*mut c_void>,
+        action: Option<Box<dyn Fn()>>,
+        listens: bool,
+    }
+
+    thread_local!(static SHORTCUT: RefCell<Shortcut> = RefCell::default());
+
+    extern "C" fn pressed(_: *mut c_void, _: *mut c_void, _: *mut c_void) -> i32 {
+        SHORTCUT.with_borrow(|shortcut| shortcut.action.iter().for_each(|action| action()));
+        0
+    }
+
+    /// Replaces the shortcut: `action` runs whenever the user presses it, in any app. `false` when macOS refuses it, or
+    /// when the setting makes no sense.
+    pub fn use_shortcut(setting: &Value, action: impl Fn() + Send + 'static) -> bool {
+        if MainThreadMarker::new().is_none() {
+            return false;
+        }
+        SHORTCUT.with_borrow_mut(|shortcut| {
+            if let Some(registered) = shortcut.registered.take() {
+                // SAFETY: it came from RegisterEventHotKey and is given back once.
+                unsafe { UnregisterEventHotKey(registered) };
+            }
+            if setting["enabled"] == false {
+                return true;
+            }
+            let modifiers = setting["modifierKeys"].as_array().into_iter().flatten().filter_map(Value::as_str);
+            let modifiers = modifiers.fold(0, |all, name| {
+                all | match name {
+                    "Meta" | "Super" => 1 << 8,
+                    "Shift" => 1 << 9,
+                    "Alt" | "AltGr" => 1 << 11,
+                    "Control" | "Ctrl" => 1 << 12,
+                    _ => 0,
+                }
+            });
+            let Some(key) = setting["shortcutKey"].as_str().and_then(mac_key).filter(|_| modifiers != 0) else {
+                return false;
+            };
+            // A pressed shortcut is event 5 of the keyboard class.
+            let kind = EventKind { class: u32::from_be_bytes(*b"keyb"), kind: 5 };
+            let id = KeyId { signature: u32::from_be_bytes(*b"sf0o"), id: 1 };
+            let mut registered = ptr::null_mut();
+            shortcut.action = Some(Box::new(action));
+            // SAFETY: this is the main thread, the handler has the type Carbon wants and stays forever, and the pointers
+            // live until the calls return.
+            unsafe {
+                let target = GetApplicationEventTarget();
+                if !shortcut.listens {
+                    let done = InstallEventHandler(target, pressed, 1, &kind, ptr::null_mut(), ptr::null_mut());
+                    shortcut.listens = done == 0;
+                }
+                if !shortcut.listens || RegisterEventHotKey(key, modifiers, id, target, 0, &mut registered) != 0 {
+                    return false;
+                }
+            }
+            shortcut.registered = Some(registered);
+            true
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_mac_key_has_its_own_number() {
+        let codes = ('A'..='Z').map(|key| format!("Key{key}")).chain((0..10).map(|key| format!("Digit{key}")));
+        let numbers: Vec<_> = codes.chain((1..=12).map(|key| format!("F{key}"))).map(|code| mac_key(&code)).collect();
+        assert!(numbers.iter().all(Option::is_some));
+        assert_eq!(numbers.iter().collect::<std::collections::HashSet<_>>().len(), numbers.len());
+    }
+
+    #[test]
+    fn a_trial_never_writes_into_the_profile_of_the_real_app() {
+        let old = profile("saf0o");
+        assert!(own_profile("somewhere/Saf0o.exe".as_ref()).starts_with(&old));
+        // The Electron app keeps its own files directly there.
+        assert_ne!(own_profile("somewhere/Saf0o.exe".as_ref()), old);
+        assert!(!own_profile("somewhere/saf0o-native.exe".as_ref()).starts_with(&old));
     }
 }

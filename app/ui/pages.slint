@@ -40,7 +40,7 @@ export struct PartyItem { address: string, name: string, detail: string }
 export struct AllowanceItem { id: string, token: string, network: string, contract: string, spender: string, amount: string, revocable: bool }
 
 export struct Settings {
-    auto-lock: int, close-lock: bool, auto-hide: bool, left: bool, reveal: bool, launch: bool, scale: int, transparency: int, windows: bool,
+    auto-lock: int, close-lock: bool, auto-hide: bool, left: bool, reveal: bool, launch: bool, scale: int, transparency: int, panel: bool, mac: bool, menubar-gas: bool,
     shortcut: bool, shortcut-keys: int, shortcut-key: string, shortcut-choices: [string], notify: bool, remember: bool,
     etherscan: bool, metasleuth: bool, etherscan-key: bool, alchemy-key: bool, drpc-key: bool,
 }
@@ -979,16 +979,17 @@ export component SettingsPage inherits VerticalLayout {
             Label { text: "Window"; font-weight: 600; }
             Toggle { text: "Hide when another window is used"; checked: settings.auto-hide; toggled(on) => { root.set-flag("autohide", on); } }
             Toggle { text: "Open on the left side of the screen"; checked: settings.left; toggled(on) => { root.set-left(on); } }
-            if settings.windows: Toggle { text: "Show at the screen edge"; detail: "Move the mouse to the edge and wait a moment"; checked: settings.reveal; toggled(on) => { root.set-flag("reveal", on); } }
+            if settings.panel: Toggle { text: "Show at the screen edge"; detail: "Move the mouse to the edge and wait a moment"; checked: settings.reveal; toggled(on) => { root.set-flag("reveal", on); } }
+            if settings.mac: Toggle { text: "Gas price in the menu bar"; detail: "Ethereum, in gwei"; checked: settings.menubar-gas; toggled(on) => { root.set-flag("menubarGasPrice", on); } }
             Toggle { text: "Start when the computer starts"; checked: settings.launch; toggled(on) => { root.set-flag("launch", on); } }
             Muted { text: "Size"; }
             Choice { options: ["100 %", "125 %", "150 %"]; current: settings.scale; chosen(i) => { root.set-scale(i); } }
-            if settings.windows: Muted { text: "Transparency"; }
-            if settings.windows: Choice { options: ["None", "Low", "Middle", "High"]; current: settings.transparency; chosen(i) => { root.set-transparency(i); } }
-            if settings.windows: Toggle { text: "Keyboard shortcut"; detail: "Shows or hides the wallet from any app"; checked: settings.shortcut; toggled(on) => { root.set-shortcut(on, settings.shortcut-keys, settings.shortcut-key); } }
-            if settings.windows && settings.shortcut: HorizontalLayout {
+            if settings.panel: Muted { text: "Transparency"; }
+            if settings.panel: Choice { options: ["None", "Low", "Middle", "High"]; current: settings.transparency; chosen(i) => { root.set-transparency(i); } }
+            if settings.panel: Toggle { text: "Keyboard shortcut"; detail: "Shows or hides the wallet from any app"; checked: settings.shortcut; toggled(on) => { root.set-shortcut(on, settings.shortcut-keys, settings.shortcut-key); } }
+            if settings.panel && settings.shortcut: HorizontalLayout {
                 spacing: 8px;
-                keys := ComboBox { horizontal-stretch: 2; model: ["Win", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift", "Ctrl + Alt + Shift"]; current-index: settings.shortcut-keys; accessible-label: "Shortcut modifier keys"; selected => { root.set-shortcut(true, self.current-index, settings.shortcut-key); } }
+                keys := ComboBox { horizontal-stretch: 2; model: settings.mac ? ["Command", "Control + Option", "Control + Shift", "Option + Shift", "Control + Option + Shift"] : ["Win", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift", "Ctrl + Alt + Shift"]; current-index: settings.shortcut-keys; accessible-label: "Shortcut modifier keys"; selected => { root.set-shortcut(true, self.current-index, settings.shortcut-key); } }
                 ComboBox { horizontal-stretch: 1; model: settings.shortcut-choices; current-value: settings.shortcut-key; accessible-label: "Shortcut key"; selected(key) => { root.set-shortcut(true, settings.shortcut-keys, key); } }
             }
             Divider {}

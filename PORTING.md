@@ -73,27 +73,30 @@ device: an owner of one must try it first. No new crate was needed.
 ## 6. App shell
 - [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.
       Transparency fades the text too, because Slint's window cannot fade only its background; so 100 is still readable
-- [ ] Gas price in the menu bar (`menubarGasPrice`, macOS only)
+- [x] Gas price in the menu bar (`menubarGasPrice`, macOS only)
 - Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
 - [x] Tell the user when another app holds the shortcut
 - [x] Updater: `core/src/update.rs`, `scripts/release.sh`. It reads the releases of `NgoKimPhu/saf0o`. It stays off until the
       owner makes a key and builds with it: one command, stated in the script
-- [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
+- [x] macOS: panel at the screen edge, global shortcut, lock before sleep. **Only type-checked, on Linux. Nobody ran it on a Mac.**
+      `gh workflow run macos.yml` would at least link and start it; it needs a push, which the owner refused for now
 
 ## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
 - [x] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
       untouched until the owner says otherwise. Show the user only what could not be read
-- [ ] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working
+- [x] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working:
+      `scripts/replace.sh`. As `Saf0o.exe` it keeps its files in `saf0o/native` of the old profile, so its first start takes over
+      the newest state. As `saf0o-native.exe` it is a trial with a profile of its own (`platform::own_profile`)
 - [x] Every old setting is either used or listed here as dropped (compared with `main/store/state/index.ts`). Dropped, besides
       the ones above: `mute.*` (dialogs that do not exist here), `lattice*`, `hardwareDerivation` and `ledger.liveAccountLimit` (the page shows five accounts and has a "Next" button)
 
-The switch itself (replace the install, delete Electron) waits for the owner.
+The switch itself waits for the owner: run `scripts/replace.sh`. It keeps the Electron app in `Saf0o.electron`.
 
 ## Working notes
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
 - Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
-- Full check: `scripts/check.sh`, about 45 s. It runs lint, unit tests and `e2e/` at the same time. Lint has its own folder,
-  `target/clippy`: the first run there compiles everything and takes 3 min.
+- Full check: `scripts/check.sh`, about 45 s. It runs lint (Linux, Windows, macOS), unit tests and `e2e/` at the same time. Lint has its own folders,
+  such as `target/clippy`: the first run there compiles everything and takes 3 min.
 - Windows release: `cargo build --release -p saf0o-native --target x86_64-pc-windows-gnu`, about 2 min. Copy the exe to
   `/mnt/c/Users/phu/Saf0o-native/`. Its profile is `%APPDATA%\\saf0o-native`.
 - If WSL cannot start Windows programs ("UtilAcceptVsock ... accept4 failed 110"), wait: it recovered by itself on 2026-12-24.
