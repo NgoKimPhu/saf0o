@@ -98,7 +98,57 @@ fn from_history(chain: u64, base: U256, blocks: &[Block]) -> Option<Fees> {
     Some(Fees { max: base.checked_add(priority)?, priority: Some(priority) })
 }
 
+/// Guesses the price two blocks ahead on networks without a fee market, where it can rise before a transaction
+/// lands. Follows the trend and the noise of the changes from block to block.
+#[derive(Default)]
+pub(crate) struct Predictor {
+    last: f64,
+    drift: f64,
+    variance: f64,
+    samples: u32,
+}
+
+impl Predictor {
+    const WEIGHT: f64 = 0.3;
+    const AHEAD: f64 = 2.0;
+    const MOST: f64 = 1.25;
+
+    fn learn(&mut self, price: U256) {
+        let price = price.saturating_to::<u128>() as f64;
+        if price <= 0.0 {
+            return;
+        }
+        if self.last > 0.0 {
+            let change = (price / self.last).ln();
+            self.drift = Self::WEIGHT * change + (1.0 - Self::WEIGHT) * self.drift;
+            let noise = (change - self.drift).powi(2);
+            self.variance = Self::WEIGHT * noise + (1.0 - Self::WEIGHT) * self.variance;
+        }
+        (self.last, self.samples) = (price, self.samples.saturating_add(1));
+    }
+
+    fn predict(&self, price: U256) -> U256 {
+        // Two deviations of room, and all of it while there is too little to learn from.
+        let room = (2.0 * (self.variance * Self::AHEAD).sqrt()).max(0.005);
+        let factor = if self.samples < 5 {
+            Self::MOST
+        } else {
+            ((Self::AHEAD * self.drift.max(0.0)).exp() * (1.0 + room)).min(Self::MOST)
+        };
+        price.saturating_mul(U256::from((factor * 1e6).round() as u64)) / U256::from(1_000_000)
+    }
+}
+
 impl Chains {
+    /// Notes the price of a new block, on networks that need the prediction.
+    pub(crate) async fn watch_price(&self, chain: u64) {
+        if (LEGACY.contains(&chain) || self.1.lock().unwrap().contains_key(&chain))
+            && let Ok(price) = self.quantity(chain, "eth_gasPrice", json!([])).await
+        {
+            self.1.lock().unwrap().entry(chain).or_default().learn(price);
+        }
+    }
+
     pub async fn quantity(&self, chain: u64, method: &str, params: Value) -> RpcResult<U256> {
         let value = self.request(chain, method, params).await?;
         parse_quantity(&value).ok_or_else(|| RpcError::new(-32603, format!("Invalid {method} response")))
@@ -116,9 +166,8 @@ impl Chains {
                 return Ok(fees);
             }
         }
-        // The price may rise before the transaction is mined.
         let price = self.quantity(chain, "eth_gasPrice", json!([])).await?;
-        Ok(Fees { max: price.saturating_mul(U256::from(5)) / U256::from(4), priority: None })
+        Ok(Fees { max: self.1.lock().unwrap().entry(chain).or_default().predict(price), priority: None })
     }
 }
 
@@ -163,6 +212,20 @@ mod tests {
         let mut bad = history(&[(0.5, 1, 1)]);
         bad["reward"] = json!([]);
         assert!(parse_history(&bad).is_none());
+    }
+
+    #[test]
+    fn a_calm_price_gets_little_room_and_a_rising_one_more() {
+        let after = |prices: &[u64]| {
+            let mut predictor = Predictor::default();
+            prices.iter().for_each(|price| predictor.learn(U256::from(*price)));
+            predictor.predict(U256::from(1_000_000)).to::<u64>()
+        };
+        assert_eq!(after(&[]), 1_250_000, "unknown, so the most");
+        assert_eq!(after(&[100; 6]), 1_005_000);
+        let rising = after(&[100, 102, 104, 106, 108, 110]);
+        assert!((1_030_000..1_150_000).contains(&rising), "{rising}");
+        assert_eq!(after(&[100, 150, 100, 200, 100, 300]), 1_250_000, "never more than a quarter");
     }
 
     #[test]

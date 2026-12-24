@@ -23,7 +23,7 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
-    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem,
+    EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, RequestItem, Review, Settings, SignerItem, TokenItem,
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -956,8 +956,24 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         })));
     }
 
+    app.set_tokens(model(wallet.custom_tokens().into_iter().map(|(chain, token, name)| {
+        let network = chain_name(&main, chain);
+        TokenItem {
+            chain: chain.to_string().into(),
+            detail: format!("{network} · {}", short(token)).into(),
+            network: network.into(),
+            address: token.to_string().into(),
+            name: name.into(),
+            on: false,
+        }
+    })));
     app.set_unlocked(wallet.signers.list().iter().any(|signer| !signer.locked));
-    app.set_settings(Settings { etherscan_key: wallet.secrets.has(secrets::ETHERSCAN), ..settings(&main, &shortcut) });
+    app.set_settings(Settings {
+        etherscan_key: wallet.secrets.has(secrets::ETHERSCAN),
+        alchemy_key: wallet.secrets.has(secrets::ALCHEMY),
+        drpc_key: wallet.secrets.has(secrets::DRPC),
+        ..settings(&main, &shortcut)
+    });
     let candidate = wallet.pairing_candidate();
     app.set_pairing_browser(candidate.as_ref().map(|candidate| candidate.browser).unwrap_or_default().into());
     app.set_pairing_code(candidate.map(|candidate| candidate.code).unwrap_or_default().into());

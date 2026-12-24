@@ -489,3 +489,52 @@ test('a sweep sends whole balances and leaves only the fee', async () => {
   assert.deepEqual([token.to, token.data.slice(-1)], [TOKEN, '7'])
   assert.deepEqual([coin.to, coin.value], [OTHER, value])
 })
+
+test('a network from the public list is added only when its node confirms the id', async () => {
+  const node = `http://127.0.0.1:${server.address().port}`
+  web.replies = { 'chainlist.org/rpcs.json': [{ chainId: 77, name: 'Test net', nativeCurrency: { symbol: 'TST', decimals: 18 }, rpc: ['https://node.example'], isTestnet: true }] }
+  const json = (value) => JSON.stringify(value).replaceAll(' ', '\\u0020')
+  const { Ok: form } = await wallet.command('look-up 77')
+  assert.deepEqual([form.name, form.nodes, form.testnet], ['Test net', 'https://node.example', true])
+  assert.match(await wallet.command(`create-network ${json({ ...form, nodes: node })}`), /different chain ID/)
+  chain.id = '0x4d'
+  assert.equal(await wallet.command(`create-network ${json({ ...form, nodes: node })}`), null)
+  assert.match(await wallet.command(`create-network ${json({ ...form, nodes: node })}`), /already/)
+  assert.equal((await request('wallet_switchEthereumChain', [{ chainId: '0x4d' }])).error, undefined)
+
+  assert.equal(await wallet.command(`change-network ${json({ ...form, name: 'Renamed', symbol: 'NEW' })}`), null)
+  assert.deepEqual(Object.values(await wallet.command('network 77')).slice(1, 3), ['Renamed', 'NEW'])
+  assert.equal(await wallet.command('remove-network 77'), null)
+  assert.equal((await request('eth_chainId')).result, '0x1', 'its apps must land on a network that exists')
+  assert.match(await wallet.command('remove-network 1'), /cannot be removed/)
+})
+
+test('Alchemy finds tokens only with a key, and the user can remove one again', async () => {
+  assert.match((await wallet.command('find-tokens')).Err, /API key/)
+  await wallet.command('service-key alchemy ALCHEMYKEY1234567890')
+  const token = { network: 'eth-mainnet', tokenAddress: TOKEN, tokenBalance: '0x5', tokenMetadata: { symbol: 'USDX', decimals: 6 } }
+  const pages = [{ data: { tokens: [token], pageKey: 'more' } }, { data: { tokens: [{ ...token, tokenAddress: OTHER, tokenBalance: '0x0' }] } }]
+  web.replies = { 'api.g.alchemy.com/data/v1/ALCHEMYKEY1234567890': (_, body) => pages[body.pageKey ? 1 : 0] }
+  const { Ok: [found, silent] } = await wallet.command('find-tokens')
+  assert.deepEqual([found.map(({ token }) => token), silent], [[TOKEN], []])
+  assert.equal(await wallet.command(`add-token ${TOKEN}`), null)
+  assert.deepEqual((await wallet.command('find-tokens')).Ok[0], [], 'it is shown already')
+  assert.deepEqual((await wallet.command(`remove-token ${TOKEN}`)).filter(([, address]) => address === TOKEN), [])
+})
+
+test('dRPC simulates when the node cannot, but only with a key', async () => {
+  const drpc = () => web.asked.filter(({ place }) => place.startsWith('lb.drpc.org')).length
+  const word32 = (value) => '0x' + word(value)
+  const transfer = { address: TOKEN, topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', word32(OTHER), word32(account)], data: word32(9) }
+  web.replies = { 'lb.drpc.org/ogrpc': ({ dkey }) => (dkey.startsWith('GOOD') ? { result: [{ calls: [{ status: '0x1', gasUsed: '0x5208', logs: [transfer] }] }] } : { error: { code: 10 } }) }
+  const changes = async () => {
+    const sent = request('eth_sendTransaction', [{ to: OTHER }])
+    const { operation } = await review()
+    await wallet.command('decline')
+    await sent
+    return operation.changes.map(({ amount }) => amount)
+  }
+  assert.deepEqual([await changes(), drpc()], [[], 0])
+  await wallet.command('service-key drpc EMPTYKEY123456789012,GOODKEY1234567890123')
+  assert.deepEqual([await changes(), drpc()], [['0x9'], 2])
+})

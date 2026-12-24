@@ -50,11 +50,11 @@ tests, then tick the item.
 - [x] The sweep (`main/provider/managedSweep.ts`). Dropped: `main/signatures/erc1271.ts`, which nothing in the old app calls
 
 ## 4. Networks and tokens
-- [ ] Add a network by hand, look one up on chainlist.org, edit, delete (`app/dash/Chains`, `main/chains`)
-- [ ] Token management: custom list, hide, import from Alchemy (`app/dash/Tokens`, `main/tokenImport`)
-- [ ] Simulation through dRPC when the node cannot simulate (`main/transaction/simulation.ts`, `simulationRpcKeys`)
-- [ ] Gas price prediction on chains without a fee market (`PATCHES.md` entry 18)
-- [ ] Collectibles (`app/tray/Account/Inventory`; check first whether it still does something)
+- [x] Add a network by hand, look one up on chainlist.org, edit, delete (`app/dash/Chains`, `main/chains`)
+- [x] Token management: custom list, import from Alchemy (`app/dash/Tokens`, `main/tokenImport`). Dropped: hiding (nothing in the old app calls `omitToken`) and own names for tokens (the contract names them)
+- [x] Simulation through dRPC when the node cannot simulate (`main/transaction/simulation.ts`, `simulationRpcKeys`). Only `eth_simulateV1`. Not tried with a real key
+- [x] Gas price prediction on chains without a fee market (`PATCHES.md` entry 18)
+- Dropped: collectibles (`app/tray/Account/Inventory`). Nothing in the old app fills that screen
 
 ## 5. Tools
 - [ ] Deploy a contract (`main/deployment`, `app/dash/Deployment`)

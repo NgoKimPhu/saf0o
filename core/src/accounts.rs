@@ -127,11 +127,7 @@ impl Wallet {
     /// Adds an RPC URL after it proved that it serves this chain. It is used first from now on.
     pub async fn add_endpoint(self: &Arc<Self>, chain: u64, url: &str) -> RpcResult<()> {
         let url = url.trim().to_owned();
-        let secure = |url: &url::Url| {
-            let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-            matches!(url.scheme(), "https" | "wss") || (local && matches!(url.scheme(), "http" | "ws"))
-        };
-        if !url::Url::parse(&url).is_ok_and(|url| secure(&url)) {
+        if !chains::is_node_address(&url) {
             return Err(failed("Enter an https:// or wss:// address"));
         }
         if url.starts_with("http") {
@@ -168,20 +164,61 @@ impl Wallet {
 
     /// Shows a token from now on, also while its balance is zero elsewhere.
     pub async fn add_token(&self, chain: u64, address: &str) -> RpcResult<()> {
-        let token = parse_address(address)?;
-        let info = self.token(chain, token).await.ok_or_else(|| failed("This address is not a token here"))?;
+        self.add_tokens(&[(chain, parse_address(address)?)]).await
+    }
+
+    /// Shows tokens from now on. Their names come from the contracts.
+    pub async fn add_tokens(&self, tokens: &[(u64, Address)]) -> RpcResult<()> {
+        let read = tokens.iter().map(async |(chain, token)| Some((*chain, *token, self.token(*chain, *token).await?)));
+        let found = futures_util::future::join_all(read).await;
+        let found: Option<Vec<_>> = found.into_iter().collect();
+        let found = found.ok_or_else(|| failed("This address is not a token here"))?;
         self.update(|main| {
-            let tokens = main.rest.entry("tokens").or_insert_with(|| json!({ "custom": [], "known": {} }));
-            let entry = json!({ "chainId": chain, "address": id(token), "name": info.symbol, "symbol": info.symbol,
+            for (chain, token, info) in found {
+                let tokens = main.rest.entry("tokens").or_insert_with(|| json!({ "custom": [], "known": {} }));
+                let entry = json!({ "chainId": chain, "address": id(token), "name": info.symbol, "symbol": info.symbol,
                                 "decimals": info.decimals, "logoURI": "" });
-            if let Some(list) = tokens["custom"].as_array_mut()
-                && !list.iter().any(|known| known["chainId"] == chain && known["address"] == entry["address"])
-            {
-                list.push(entry);
+                if let Some(list) = tokens["custom"].as_array_mut()
+                    && !list.iter().any(|known| known["chainId"] == chain && known["address"] == entry["address"])
+                {
+                    list.push(entry);
+                }
             }
         });
         self.refresh_balances(false).await;
         Ok(())
+    }
+
+    /// Tokens the user added: network, contract and name.
+    pub fn custom_tokens(&self) -> Vec<(u64, Address, String)> {
+        let parse = |token: &Value| {
+            let name = token["symbol"].as_str().unwrap_or_default().to_owned();
+            Some((token["chainId"].as_u64()?, token["address"].as_str()?.parse().ok()?, name))
+        };
+        self.read(|main| {
+            let list = main.rest.get("tokens").and_then(|tokens| tokens["custom"].as_array());
+            list.into_iter().flatten().filter_map(parse).collect()
+        })
+    }
+
+    pub fn remove_token(&self, chain: u64, token: Address) {
+        let same = |entry: &Value| {
+            entry["chainId"] == chain && entry["address"].as_str().and_then(|text| text.parse().ok()) == Some(token)
+        };
+        self.update(|main| {
+            let tokens = main.rest.get_mut("tokens").and_then(Value::as_object_mut);
+            for (_, list) in tokens.into_iter().flatten() {
+                let lists: Vec<&mut Vec<Value>> = match list {
+                    Value::Array(list) => vec![list],
+                    Value::Object(accounts) => accounts.values_mut().filter_map(Value::as_array_mut).collect(),
+                    _ => vec![],
+                };
+                lists.into_iter().for_each(|list| list.retain(|entry| !same(entry)));
+            }
+            let held = |holding: &crate::assets::Holding| (holding.chain, holding.token) == (chain, Some(token));
+            main.holdings.values_mut().for_each(|list| list.retain(|holding| !held(holding)));
+        });
+        self.emit(crate::wallet::Event::Changed);
     }
 
     /// Enabled chains on which the account runs smart account code.

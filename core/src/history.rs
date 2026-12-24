@@ -113,6 +113,7 @@ pub(crate) async fn follow_blocks(wallet: Weak<Wallet>, mut events: Receiver<Eve
         match events.recv().await {
             Ok(Event::Block { chain }) => {
                 let Some(wallet) = wallet.upgrade() else { return };
+                wallet.chains.watch_price(chain).await;
                 tokio::join!(wallet.refresh_fees(chain), wallet.check_history(chain));
             }
             Ok(_) | Err(RecvError::Lagged(_)) => {}

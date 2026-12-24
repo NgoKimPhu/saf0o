@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem } from "pages.slint";
 export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -134,6 +134,16 @@ export component App inherits Window {
     callback set-endpoint(string, bool);
     callback remove-endpoint(string);
     callback add-token(int, string);
+    in property <[TokenItem]> tokens;
+    in-out property <[TokenItem]> found-tokens;
+    callback remove-token(TokenItem);
+    callback find-tokens();
+    callback add-found();
+    in-out property <NetworkForm> network-form;
+    callback look-up-network(string);
+    callback create-network(NetworkForm);
+    callback change-network(NetworkForm);
+    callback remove-network();
     callback import-profile(bool);
     callback escape();
 
@@ -195,6 +205,10 @@ export component App inherits Window {
             width: 100%; height: 100%; apps: root.apps; companions: root.companions;
             go(page) => { root.navigate(page); } open(app) => { root.open-app(app); } unblock(id) => { root.unblock(id); } unpair(id) => { root.unpair(id); }
         }
+        if page == Page.new-network: NewNetworkPage {
+            width: 100%; height: 100%; form <=> root.network-form; message: root.message; busy: root.busy;
+            go(page) => { root.navigate(page); } look-up(id) => { root.look-up-network(id); } save(form) => { root.create-network(form); }
+        }
         if page == Page.app: AppPage {
             width: 100%; height: 100%; app: root.chosen-app; networks: root.network-names; current <=> root.app-network; network <=> root.limits-network;
             limits <=> root.limits; message: root.message; busy: root.busy;
@@ -217,11 +231,11 @@ export component App inherits Window {
             go(page) => { root.navigate(page); } toggled(id, on) => { root.set-network(id, on); } open(network) => { root.open-network(network); }
         }
         if page == Page.network: NetworkPage {
-            width: 100%; height: 100%; name: root.network.name; endpoints: root.endpoints; message: root.message; busy: root.busy;
+            width: 100%; height: 100%; form <=> root.network-form; change(form) => { root.change-network(form); } delete => { root.remove-network(); } name: root.network.name; endpoints: root.endpoints; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } add(url) => { root.add-endpoint(url); } toggled(id, on) => { root.set-endpoint(id, on); } remove(id) => { root.remove-endpoint(id); }
         }
         if page == Page.token: TokenPage {
-            width: 100%; height: 100%; networks: root.network-names; message: root.message; busy: root.busy;
+            width: 100%; height: 100%; tokens: root.tokens; found <=> root.found-tokens; alchemy-key: root.settings.alchemy-key; remove(token) => { root.remove-token(token); } find => { root.find-tokens(); } add-found => { root.add-found(); } set-key(key) => { root.set-key("alchemy", key); } networks: root.network-names; message: root.message; busy: root.busy;
             go(page) => { root.navigate(page); } add(i, address) => { root.add-token(i, address); }
         }
         if page == Page.contacts: ContactsPage {

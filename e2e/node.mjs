@@ -12,14 +12,14 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
+  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, chain: [], fork: 0 })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
 const text = (value) => '0x' + word(32) + word(value.length) + Buffer.from(value).toString('hex').padEnd(64, '0')
 const answer = (method, params) => {
   switch (method) {
-    case 'eth_chainId': return '0x1'
+    case 'eth_chainId': return chain.id
     // `chain.chain` holds transactions { block, from, to, value, input, logs } that others sent.
     case 'eth_getBlockByNumber': {
       const number = Number(params[0])

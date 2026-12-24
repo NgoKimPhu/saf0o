@@ -17,6 +17,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
     Wallet,
+    gas::Predictor,
     rpc::{RpcError, RpcResult, quantity},
     state::{Chain, Endpoint},
     wallet::Event,
@@ -76,7 +77,7 @@ struct Connection {
 }
 
 #[derive(Default)]
-pub struct Chains(Mutex<HashMap<u64, Connection>>);
+pub struct Chains(Mutex<HashMap<u64, Connection>>, pub(crate) Mutex<HashMap<u64, Predictor>>);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
@@ -313,6 +314,15 @@ async fn run_socket<S>(
             }
         }
     }
+}
+
+/// Encrypted, or on this computer.
+pub fn is_node_address(url: &str) -> bool {
+    let secure = |url: &url::Url| {
+        let local = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+        matches!(url.scheme(), "https" | "wss") || (local && matches!(url.scheme(), "http" | "ws"))
+    };
+    url::Url::parse(url).is_ok_and(|url| secure(&url))
 }
 
 /// Finds an RPC URL that really serves `expected`. Used before a network an app suggested is added.

@@ -20,6 +20,7 @@ pub mod insight;
 pub mod keys;
 pub mod lock;
 pub mod message;
+pub mod networks;
 pub mod operation;
 pub mod origin;
 pub mod permission;

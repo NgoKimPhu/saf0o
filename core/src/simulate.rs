@@ -10,6 +10,7 @@ use crate::{
     Wallet,
     gas::parse_quantity,
     operation::{Mode, Operation, plain, upgraded_code},
+    web::Ask,
 };
 
 /// Nodes report moves of the network's own coin as transfers of this token.
@@ -47,8 +48,38 @@ impl Wallet {
             "blockStateCalls": [{ "calls": calls, "stateOverrides": overrides }],
             "traceTransfers": true,
         }, "latest"]);
-        let result = self.chains.request(operation.chain, "eth_simulateV1", params).await.ok()?;
-        parse(&result, operation.account, calls.len())
+        let result = self.chains.request(operation.chain, "eth_simulateV1", params.clone()).await.ok();
+        match result.and_then(|result| parse(&result, operation.account, calls.len())) {
+            None => parse(&self.simulate_at_drpc(operation.chain, params).await?, operation.account, calls.len()),
+            found => found,
+        }
+    }
+
+    /// Asks dRPC when the user's node cannot simulate. Only with a key of the user: dRPC refuses others, and a
+    /// request tells it the account.
+    async fn simulate_at_drpc(&self, chain: u64, params: Value) -> Option<Value> {
+        let network = match chain {
+            1 => "ethereum",
+            56 => "bsc",
+            143 => "monad-mainnet",
+            4663 => "robinhood",
+            8453 => "base",
+            42161 => "arbitrum",
+            _ => return None,
+        };
+        let body = json!({ "id": 1, "jsonrpc": "2.0", "method": "eth_simulateV1", "params": params }).to_string();
+        // ponytail: a used up key costs one request each time; remember it if that becomes slow.
+        for key in self.secrets.get(crate::secrets::DRPC)?.split(',') {
+            let ask = Ask::get(&format!("https://lb.drpc.org/ogrpc?network={network}&dkey={key}")).ok()?;
+            let mut ask = ask.limit(16 * 1024 * 1024).post(&[("content-type", "application/json")], body.clone());
+            ask.timeout = std::time::Duration::from_secs(8);
+            if let Ok(mut answer) = ask.json().await
+                && !answer["result"].is_null()
+            {
+                return Some(answer["result"].take());
+            }
+        }
+        None
     }
 }
 

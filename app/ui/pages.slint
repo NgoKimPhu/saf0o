@@ -1,7 +1,7 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
@@ -21,6 +21,8 @@ export struct Review {
 }
 export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int, details: bool }
 export struct AppItem { id: string, name: string, detail: string, blocked: bool }
+export struct NetworkForm { id: string, name: string, symbol: string, decimals: string, explorer: string, nodes: string, testnet: bool }
+export struct TokenItem { chain: string, network: string, address: string, name: string, detail: string, on: bool }
 export struct Limits { known: bool, block: bool, contracts: string, spenders: string, coins: string, tokens: string, until: string }
 export struct SweepItem { key: string, text: string, amount: string, on: bool }
 export struct Companion { id: string, name: string }
@@ -37,7 +39,7 @@ export struct AllowanceItem { id: string, token: string, network: string, contra
 export struct Settings {
     auto-lock: int, close-lock: bool, auto-hide: bool, left: bool, reveal: bool, launch: bool, scale: int, transparency: int, windows: bool,
     shortcut: bool, shortcut-keys: int, shortcut-key: string, shortcut-choices: [string], notify: bool, remember: bool,
-    etherscan: bool, metasleuth: bool, etherscan-key: bool,
+    etherscan: bool, metasleuth: bool, etherscan-key: bool, alchemy-key: bool, drpc-key: bool,
 }
 
 component Tabs inherits Rectangle {
@@ -706,6 +708,15 @@ export component SweepPage inherits VerticalLayout {
     }
 }
 
+component KeyField inherits HorizontalLayout {
+    in property <string> label;
+    in property <bool> saved;
+    callback save(string);
+    spacing: 10px;
+    key := Field { label: root.label; secret: true; placeholder: root.saved ? "Saved" : ""; horizontal-stretch: 1; accepted => { root.save(self.text); self.text = ""; } }
+    VerticalLayout { alignment: end; Action { height: 42px; text: key.text == "" && root.saved ? "Remove" : "Save"; enabled: key.text != "" || root.saved; clicked => { root.save(key.text); key.text = ""; } } }
+}
+
 export component SettingsPage inherits VerticalLayout {
     in property <Settings> settings;
     in property <string> networks;
@@ -725,7 +736,7 @@ export component SettingsPage inherits VerticalLayout {
         VerticalLayout {
             padding: 20px; spacing: 18px; alignment: start;
             if message != "": Notice { text: message; ink: Theme.danger; }
-            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Add a token", page: Page.token }, { text: "Backup and restore", page: Page.backup }]: Action { text: link.text; clicked => { root.go(link.page); } }
+            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Tokens", page: Page.token }, { text: "Backup and restore", page: Page.backup }]: Action { text: link.text; clicked => { root.go(link.page); } }
             Divider {}
             Label { text: "Lock accounts after"; font-weight: 600; }
             Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: settings.auto-lock; chosen(i) => { root.set-auto-lock(i); } }
@@ -759,15 +770,25 @@ export component SettingsPage inherits VerticalLayout {
             Paragraph { font-size: 13px; text: "Each review asks these services about its addresses, so they see which ones you use."; }
             Toggle { text: "Labels and risk from MetaSleuth"; detail: "It refuses this app at the moment"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
             Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
-            if settings.etherscan: HorizontalLayout {
-                spacing: 8px;
-                key := Field { label: "Etherscan API key"; secret: true; placeholder: settings.etherscan-key ? "Saved" : ""; horizontal-stretch: 1; accepted => { root.set-key("etherscan", self.text); self.text = ""; } }
-                VerticalLayout { alignment: end; Action { height: 42px; text: key.text == "" && settings.etherscan-key ? "Remove" : "Save"; enabled: key.text != "" || settings.etherscan-key; clicked => { root.set-key("etherscan", key.text); key.text = ""; } } }
-            }
+            if settings.etherscan: KeyField { label: "Etherscan API key"; saved: settings.etherscan-key; save(key) => { root.set-key("etherscan", key); } }
+            KeyField { label: "dRPC API keys, to preview results"; saved: settings.drpc-key; save(key) => { root.set-key("drpc", key); } }
             Muted { text: version; }
         }
     }
     Tabs { page: Page.settings; go(page) => { root.go(page); } }
+}
+
+component NetworkFields inherits VerticalLayout {
+    in-out property <NetworkForm> form;
+    spacing: 16px;
+    Field { label: "Name"; text <=> root.form.name; }
+    HorizontalLayout {
+        spacing: 10px;
+        Field { label: "Coin"; placeholder: "ETH"; text <=> root.form.symbol; horizontal-stretch: 1; }
+        Field { label: "Decimals"; text <=> root.form.decimals; horizontal-stretch: 1; }
+    }
+    Field { label: "Explorer"; placeholder: "https://…"; mono: true; text <=> root.form.explorer; }
+    Check { text: "Test network"; checked <=> root.form.testnet; }
 }
 
 export component NetworksPage inherits VerticalLayout {
@@ -775,13 +796,13 @@ export component NetworksPage inherits VerticalLayout {
     callback go(Page);
     callback toggled(string, bool);
     callback open(NetworkItem);
-    Header { title: "Networks"; back-clicked => { root.go(Page.settings); } }
+    Header { title: "Networks"; back-clicked => { root.go(Page.settings); } Action { small: true; y: 13px; text: "Add"; clicked => { root.go(Page.new-network); } } }
     ListView {
         vertical-stretch: 1;
         for network in networks: HorizontalLayout {
             height: 60px; padding-left: 20px; padding-right: 20px; spacing: 14px;
             Toggle { text: network.name; detail: network.detail; checked: network.on; horizontal-stretch: 1; toggled(on) => { root.toggled(network.id, on); } }
-            VerticalLayout { alignment: center; Action { small: true; text: "Nodes"; label: "Nodes of " + network.name; clicked => { root.open(network); } } }
+            VerticalLayout { alignment: center; Action { small: true; text: "Edit"; label: "Edit " + network.name; clicked => { root.open(network); } } }
         }
     }
 }
@@ -792,6 +813,10 @@ export component NetworkPage inherits VerticalLayout {
     in property <string> message;
     in property <bool> busy;
     callback go(Page);
+    in-out property <NetworkForm> form;
+    callback change(NetworkForm);
+    callback delete();
+    property <bool> sure;
     callback add(string);
     callback toggled(string, bool);
     callback remove(string);
@@ -809,24 +834,83 @@ export component NetworkPage inherits VerticalLayout {
             url := Field { label: "Add an RPC address"; placeholder: "https://…"; mono: true; accepted => { root.add(self.text); } }
             if message != "": Notice { text: message; ink: Theme.danger; }
             Action { text: busy ? "Checking…" : "Add"; enabled: !busy && url.text != ""; clicked => { root.add(url.text); } }
+            Divider {}
+            Label { text: "Details"; font-weight: 600; }
+            NetworkFields { form <=> root.form; }
+            Action { text: "Save the details"; clicked => { root.change(root.form); } }
+            if root.form.id != "1": Action { text: root.sure ? "Remove it, its tokens and its limits" : "Remove the network"; ink: Theme.danger; clicked => { if (root.sure) { root.delete(); } else { root.sure = true; } } }
         }
     }
 }
 
 export component TokenPage inherits VerticalLayout {
     in property <[string]> networks;
+    in property <[TokenItem]> tokens;
+    in-out property <[TokenItem]> found;
+    in property <bool> alchemy-key;
     in property <string> message;
     in property <bool> busy;
     callback go(Page);
     callback add(int, string);
-    Header { title: "Add a token"; back-clicked => { root.go(Page.settings); } }
-    VerticalLayout {
-        padding: 20px; spacing: 16px; alignment: start; vertical-stretch: 1;
-        Muted { text: "Network"; }
-        network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
-        address := Field { label: "Contract address"; placeholder: "0x…"; mono: true; }
-        if message != "": Notice { text: message; ink: Theme.danger; }
-        Action { primary: true; text: busy ? "Checking…" : "Add"; enabled: !busy && address.text != ""; clicked => { root.add(network.current-index, address.text); } }
+    callback remove(TokenItem);
+    callback find();
+    callback add-found();
+    callback set-key(string);
+    Header { title: "Tokens"; back-clicked => { root.go(Page.settings); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            Label { text: "Add a token"; font-weight: 600; }
+            network := ComboBox { model: networks; height: 42px; accessible-label: "Network"; }
+            address := Field { label: "Contract address"; placeholder: "0x…"; mono: true; }
+            if message != "": Notice { text: message; }
+            Action { primary: true; text: busy ? "Checking…" : "Add"; enabled: !busy && address.text != ""; clicked => { root.add(network.current-index, address.text); } }
+            if tokens.length > 0: Divider {}
+            if tokens.length > 0: Label { text: "Added by you"; font-weight: 600; }
+            for token in tokens: HorizontalLayout {
+                spacing: 12px; height: 46px;
+                VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Label { text: token.name; overflow: elide; } Muted { text: token.detail; overflow: elide; } }
+                VerticalLayout { alignment: center; Action { small: true; text: "✕"; label: "Remove " + token.name; clicked => { root.remove(token); } } }
+            }
+            Divider {}
+            Label { text: "Find tokens"; font-weight: 600; }
+            Paragraph { text: "Alchemy lists what this account holds. It learns the address. Anyone can send you a worthless token, so choose only those you know."; }
+            KeyField { label: "Alchemy API key"; saved: root.alchemy-key; save(key) => { root.set-key(key); } }
+            for token in found: HorizontalLayout {
+                spacing: 12px; height: 46px;
+                Check { text: token.name; checked <=> token.on; horizontal-stretch: 1; }
+                VerticalLayout { alignment: center; Muted { text: token.detail; horizontal-alignment: right; } }
+            }
+            if found.length > 0: Action { primary: true; text: "Add the chosen ones"; enabled: !busy; clicked => { root.add-found(); } }
+            Action { text: busy ? "Working…" : "Find tokens"; enabled: !busy && root.alchemy-key; clicked => { root.find(); } }
+        }
+    }
+}
+
+export component NewNetworkPage inherits VerticalLayout {
+    in-out property <NetworkForm> form;
+    in property <string> message;
+    in property <bool> busy;
+    callback go(Page);
+    callback look-up(string);
+    callback save(NetworkForm);
+    Header { title: "Add a network"; back-clicked => { root.go(Page.networks); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            HorizontalLayout {
+                spacing: 10px;
+                Field { label: "Network id"; placeholder: "8453"; mono: true; text <=> root.form.id; horizontal-stretch: 1; accepted => { root.look-up(root.form.id); } }
+                VerticalLayout { alignment: end; Action { height: 42px; text: "Look up"; enabled: !busy && root.form.id != ""; clicked => { root.look-up(root.form.id); } } }
+            }
+            Muted { text: "The details come from chainlist.org"; }
+            NetworkFields { form <=> root.form; }
+            Field { label: "Nodes, one address on each line"; multiline: true; mono: true; text <=> root.form.nodes; }
+            if message != "": Notice { text: message; ink: Theme.danger; }
+            Action { primary: true; text: busy ? "Checking…" : "Add"; enabled: !busy && root.form.id != "" && root.form.nodes != ""; clicked => { root.save(root.form); } }
+        }
     }
 }
 

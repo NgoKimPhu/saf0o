@@ -29,6 +29,7 @@ use saf0o_core::{
     history::State,
     import,
     keys::Secret,
+    networks,
     operation::Operation,
     requests::Kind,
     rpc::{RpcError, RpcResult},
@@ -54,6 +55,30 @@ struct Ui {
 
 /// Start the app again after it ended, for a restored profile.
 static RESTART: AtomicBool = AtomicBool::new(false);
+
+fn shown_network(form: networks::Form) -> NetworkForm {
+    NetworkForm {
+        id: form.id.into(),
+        name: form.name.into(),
+        symbol: form.symbol.into(),
+        decimals: form.decimals.into(),
+        explorer: form.explorer.into(),
+        nodes: form.nodes.into(),
+        testnet: form.testnet,
+    }
+}
+
+fn typed_network(form: NetworkForm) -> networks::Form {
+    networks::Form {
+        id: form.id.into(),
+        name: form.name.into(),
+        symbol: form.symbol.into(),
+        decimals: form.decimals.into(),
+        explorer: form.explorer.into(),
+        nodes: form.nodes.into(),
+        testnet: form.testnet,
+    }
+}
 
 fn file_error(error: std::io::Error) -> RpcError {
     failed(format!("The file could not be used: {error}"))
@@ -814,7 +839,9 @@ fn connect(app: &App, ui: &Ui) {
     });
     on!(on_set_network, |ui, app, id, on| { ui.wallet.set_chain_enabled(id.parse().unwrap_or_default(), on) });
     on!(on_open_network, |ui, app, network| {
+        let form = network.id.parse().ok().and_then(|id| ui.wallet.network(id));
         app.set_network(network);
+        app.set_network_form(form.map(shown_network).unwrap_or_default());
         ui.go(&app, Page::Network);
     });
     on!(on_add_endpoint, |ui, app, url| {
@@ -826,6 +853,76 @@ fn connect(app: &App, ui: &Ui) {
     });
     on!(on_remove_endpoint, |ui, app, id| {
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, None)
+    });
+    on!(on_look_up_network, |ui, app, id| {
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.look_up_network(&id).await }, |_, app, form| {
+            app.set_network_form(shown_network(form));
+        });
+    });
+    on!(on_create_network, |ui, app, form| {
+        let wallet = ui.wallet.clone();
+        let work = async move { wallet.create_network(&typed_network(form)).await };
+        ui.run(work, |ui, app, ()| {
+            app.set_network_form(NetworkForm::default());
+            ui.go(app, Page::Networks);
+        });
+    });
+    on!(on_change_network, |ui, app, form| match ui.wallet.change_network(&typed_network(form)) {
+        Ok(()) => ui.go(&app, Page::Networks),
+        Err(error) => app.set_message(error.message.into()),
+    });
+    on!(on_remove_network, |ui, app| {
+        let id = app.get_network().id.parse().unwrap_or_default();
+        match ui.wallet.remove_network(id) {
+            Ok(()) => {
+                app.set_network_form(NetworkForm::default());
+                ui.go(&app, Page::Networks);
+            }
+            Err(error) => app.set_message(error.message.into()),
+        }
+    });
+    on!(on_remove_token, |ui, app, item| {
+        if let (Ok(chain), Ok(token)) = (item.chain.parse(), item.address.parse()) {
+            ui.wallet.remove_token(chain, token);
+        }
+    });
+    on!(on_find_tokens, |ui, app| {
+        let wallet = ui.wallet.clone();
+        app.set_found_tokens(Default::default());
+        ui.run(async move { wallet.find_tokens().await }, |ui, app, (found, silent)| {
+            let name = |chain: u64| ui.wallet.network(chain).map(|form| form.name).unwrap_or_default();
+            let item = |token: networks::Found| TokenItem {
+                chain: token.chain.to_string().into(),
+                network: name(token.chain).into(),
+                address: token.token.to_string().into(),
+                name: token.symbol.into(),
+                detail: match token.usd {
+                    Some(value) => slint::format!("{} · {}", view::usd(value), name(token.chain)),
+                    None => slint::format!("No price · {}", name(token.chain)),
+                },
+                on: false,
+            };
+            let mut text = if found.is_empty() { "No other tokens".to_owned() } else { String::new() };
+            if !silent.is_empty() {
+                let names = silent.into_iter().map(name).collect::<Vec<_>>().join(", ");
+                text.push_str(&format!(
+                    "{}Alchemy did not answer for {names}",
+                    if text.is_empty() { "" } else { ". " }
+                ));
+            }
+            app.set_message(text.into());
+            app.set_found_tokens(slint::ModelRc::new(slint::VecModel::from_iter(found.into_iter().map(item))));
+        });
+    });
+    on!(on_add_found, |ui, app| {
+        let read = |item: TokenItem| Some((item.chain.parse().ok()?, item.address.parse().ok()?));
+        let chosen: Vec<_> = app.get_found_tokens().iter().filter(|item| item.on).filter_map(read).collect();
+        let wallet = ui.wallet.clone();
+        ui.run(async move { wallet.add_tokens(&chosen).await }, |ui, app, ()| {
+            app.set_found_tokens(Default::default());
+            ui.go(app, Page::Home);
+        });
     });
     on!(on_add_token, |ui, app, index, address| {
         let (Some(chain), wallet) = (ui.chain_at(index), ui.wallet.clone()) else { return };
@@ -1158,6 +1255,7 @@ mod pictures {
                 ("backup", Page::Backup),
                 ("app", Page::App),
                 ("sweep", Page::Sweep),
+                ("new-network", Page::NewNetwork),
                 ("welcome", Page::Welcome),
             ] {
                 step(name, Box::new(move |ui, app| ui.go(app, page))).await;

@@ -102,6 +102,13 @@ pub fn read(old: &Path) -> io::Result<Import> {
         keys: vec![],
         unreadable: vec![],
     };
+    // The old app kept these in the state file.
+    if let Some(Value::Array(keys)) = import.main.rest.remove("simulationRpcKeys") {
+        let keys: Vec<&str> = keys.iter().filter_map(Value::as_str).filter(|key| is_key(key)).collect();
+        if !keys.is_empty() {
+            import.keys.push((secrets::DRPC, keys.join(",")));
+        }
+    }
     let key = std::cell::LazyCell::new(|| storage_key(old));
     for (name, file, format) in SERVICE_KEYS {
         if !old.join(file).exists() {

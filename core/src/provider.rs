@@ -38,7 +38,7 @@ pub struct NewChain {
     #[serde(default)]
     pub block_explorer_urls: Vec<String>,
     #[serde(default)]
-    icon_urls: Vec<String>,
+    pub(crate) icon_urls: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -453,7 +453,7 @@ impl Wallet {
         Ok(())
     }
 
-    fn add_network(self: &Arc<Self>, new: &NewChain, url: &str) {
+    pub(crate) fn add_network(self: &Arc<Self>, new: &NewChain, url: &str) {
         let explorer = new.block_explorer_urls.first().cloned().unwrap_or_default();
         let network = json!({
             "id": new.id, "type": "ethereum", "layer": "", "name": new.chain_name, "isTestnet": false,

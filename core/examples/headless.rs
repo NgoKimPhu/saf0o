@@ -134,6 +134,27 @@ async fn main() -> std::io::Result<()> {
                     let tokens: Vec<_> = tokens.iter().filter_map(|token| token.parse().ok()).collect();
                     json!(runtime.block_on(wallet.sweep(1, to, &tokens, coin)).map_err(|error| error.message).err())
                 }
+                ["look-up", id] => json!(runtime.block_on(wallet.look_up_network(id)).map_err(|error| error.message)),
+                ["create-network", form] => {
+                    let form = serde_json::from_str(form).expect("network");
+                    json!(runtime.block_on(wallet.create_network(&form)).map_err(|error| error.message).err())
+                }
+                ["change-network", form] => {
+                    let form = serde_json::from_str(form).expect("network");
+                    json!(wallet.change_network(&form).map_err(|error| error.message).err())
+                }
+                ["remove-network", id] => {
+                    json!(wallet.remove_network(id.parse().expect("id")).map_err(|error| error.message).err())
+                }
+                ["network", id] => json!(wallet.network(id.parse().expect("id"))),
+                ["find-tokens"] => json!(runtime.block_on(wallet.find_tokens()).map_err(|error| error.message)),
+                ["add-token", token] => {
+                    json!(runtime.block_on(wallet.add_token(1, token)).map_err(|error| error.message).err())
+                }
+                ["remove-token", token] => {
+                    wallet.remove_token(1, token.parse().expect("address"));
+                    json!(wallet.custom_tokens())
+                }
                 ["check-again"] => {
                     let id = first().map(|request| request.id).unwrap_or_default();
                     json!(runtime.block_on(wallet.check_again(&id)).map_err(|error| error.message).err())
