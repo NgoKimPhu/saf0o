@@ -237,7 +237,9 @@ component GasCard inherits Card {
 
 export component HomePage inherits Rectangle {
     in property <AccountItem> account;
-    in property <[AccountItem]> accounts;
+    /// The accounts that match what the user typed.
+    in property <[AccountItem]> choices;
+    callback find(string);
     in property <[AssetItem]> assets;
     in property <[RequestItem]> requests;
     in property <[ActivityItem]> activity;
@@ -391,12 +393,26 @@ export component HomePage inherits Rectangle {
         y: 64px; height: root.height - 64px;
         Backdrop { solid: true; }
         TouchArea {}
-        VerticalLayout {
-            ListView {
-                vertical-stretch: 1;
-                for item in accounts: HorizontalLayout { padding: 8px; padding-bottom: 0; AccountRow { account: item; clicked => { choosing = false; root.select(item.id); } } }
+        init => { root.find(""); filter.grab(); }
+        FocusScope {
+            // Closes only the list, not the wallet.
+            key-pressed(e) => { if (e.text == Key.Escape) { choosing = false; return accept; } reject }
+            VerticalLayout {
+                HorizontalLayout {
+                    height: 50px; padding: 8px; padding-bottom: 0;
+                    filter := Field {
+                        placeholder: "Find a name or an address"; horizontal-stretch: 1;
+                        edited => { root.find(self.text); }
+                        accepted => { if (choices.length > 0) { choosing = false; root.select(choices[0].id); } }
+                    }
+                }
+                if choices.length == 0: VerticalLayout { padding: 24px; Muted { text: "No account matches"; horizontal-alignment: center; } Rectangle {} }
+                if choices.length > 0: ListView {
+                    vertical-stretch: 1;
+                    for item in choices: HorizontalLayout { padding: 8px; padding-bottom: 0; AccountRow { account: item; clicked => { choosing = false; root.select(item.id); } } }
+                }
+                HorizontalLayout { padding: 8px; Action { text: "Add account"; primary: true; horizontal-stretch: 1; clicked => { choosing = false; root.go(Page.add); } } }
             }
-            HorizontalLayout { padding: 8px; Action { text: "Add account"; primary: true; horizontal-stretch: 1; clicked => { choosing = false; root.go(Page.add); } } }
         }
     }
     if receiving: Enter {

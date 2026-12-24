@@ -12,6 +12,7 @@ import { chain, electron, listen, pause, pointAt, until } from './node.mjs'
 const WebSocket = electron('ws')
 const { Transaction, verifyMessage } = electron('ethers')
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
+const WATCHED = '0x' + 'ab'.repeat(20)
 const PASSWORD = 'correct-horse'
 const DISPLAY = ':87'
 const target = (name) => path.resolve(import.meta.dirname, '../target/debug', name)
@@ -38,8 +39,8 @@ const APPROVE = [320, 861]
 before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'saf0o-app-'))
   server = await listen()
-  account = execFileSync(target('examples/headless'), [directory], { input: `import-key ${KEY} ${PASSWORD}\nsave\n` }).toString()
-  account = JSON.parse(account.split('\n')[1])
+  account = execFileSync(target('examples/headless'), [directory], { input: `account ${WATCHED}\nimport-key ${KEY} ${PASSWORD}\nsave\n` }).toString()
+  account = JSON.parse(account.split('\n')[2])
   const file = path.join(directory, 'state.json')
   await writeFile(file, JSON.stringify(pointAt(JSON.parse(await readFile(file)), server)))
   screen = spawn('Xvfb', [DISPLAY, '-screen', '0', '1280x1000x24'], { stdio: 'ignore' })
@@ -118,6 +119,28 @@ test('a request is never hidden behind the control panel', { timeout: 15000 }, a
   await pause(300)
 })
 
+test('the search box of the account list picks an account from the keyboard', { timeout: 25000 }, async () => {
+  const selected = async () => {
+    const accounts = JSON.parse(await readFile(path.join(directory, 'state.json'), 'utf8')).accounts
+    return Object.keys(accounts).find((id) => accounts[id].active)
+  }
+  for (const wanted of [WATCHED, account]) {
+    await click(200, 32)
+    xdo('type', wanted.slice(8, 20))
+    await pause(200)
+    xdo('key', 'Return')
+    await until(async () => (await selected())?.toLowerCase() === wanted)
+    // The connected site has no access to the watched account, so the wallet asks. Decline it.
+    await pause(400)
+    if (wanted === WATCHED) await click(165, 861)
+  }
+  // Escape closes the list. The wallet under it stays, and answers.
+  await click(200, 32)
+  xdo('key', 'Escape')
+  await pause(300)
+  assert.equal(xdo('search', '--onlyvisible', '--name', '^Saf0o$').split('\n')[0], window)
+})
+
 test('the first start takes over the profile of the Electron app without a question', async () => {
   const folder = await mkdtemp(path.join(tmpdir(), 'saf0o-update-'))
   const [old, fresh] = [path.join(folder, 'old'), path.join(folder, 'new')]
@@ -133,7 +156,7 @@ test('the first start takes over the profile of the Electron app without a quest
   const ended = new Promise((resolve) => updated.once('exit', resolve))
   updated.kill()
   await ended
-  assert.deepEqual(Object.keys(taken.accounts), [account])
+  assert.deepEqual(Object.keys(taken.accounts).sort(), [account, WATCHED])
   assert.equal(await readFile(path.join(old, 'config.json'), 'utf8'), config, 'the old profile must not change')
   await rm(folder, { recursive: true })
 })

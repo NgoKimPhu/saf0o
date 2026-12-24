@@ -54,6 +54,8 @@ export component App inherits Window {
     callback quit();
     in property <AccountItem> account;
     in property <[AccountItem]> accounts;
+    in property <[AccountItem]> choices;
+    in-out property <string> account-filter;
     in-out property <AccountItem> managed;
     in property <[Upgrade]> upgrades;
     in property <[SignerItem]> signers;
@@ -221,7 +223,7 @@ export component App inherits Window {
             width: root.column; height: 100%; clip: true;
             if page == Page.home: Enter { HomePage {
                 width: 100%; height: 100%;
-                account: root.account; accounts: root.accounts; assets: root.assets; requests: root.requests; activity: root.activity; apps: root.apps; unlocked: root.unlocked; notice <=> root.notice;
+                account: root.account; choices: root.choices; find(text) => { root.account-filter = text; root.refresh(); } assets: root.assets; requests: root.requests; activity: root.activity; apps: root.apps; unlocked: root.unlocked; notice <=> root.notice;
                 update: root.update; busy: root.busy; message: root.in-side == false ? root.message : ""; install => { root.in-side = false; root.install-update(); } skip => { root.in-side = false; root.skip-update(); }
                 side-open <=> root.side-open; left: root.settings.left; gas: root.gas; gas-network <=> root.gas-network; networks: root.network-names.length; code: root.receive-code;
                 go(page) => { root.in-side = false; root.navigate(page); } open(id) => { root.in-side = false; root.open-review(id); } send(key) => { root.in-side = false; root.send(key); }

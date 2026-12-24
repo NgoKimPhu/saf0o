@@ -903,6 +903,12 @@ fn approvals(operation: &Operation) -> Vec<ApprovalItem> {
     operation.actions().enumerate().filter_map(item).collect()
 }
 
+/// Whether each word of the filter is in the name, the address or the kind of the account.
+fn matches(account: &AccountItem, filter: &str) -> bool {
+    let texts = [&account.name, &account.id, &account.kind].map(|text| text.to_lowercase());
+    filter.to_lowercase().split_whitespace().all(|word| texts.iter().any(|text| text.contains(word)))
+}
+
 /// Updates every screen from the wallet.
 pub fn refresh(app: &App, wallet: &Wallet) {
     let requests = wallet.requests.list();
@@ -916,6 +922,8 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     if let Some(managed) = accounts.iter().find(|account| account.id == app.get_managed().id) {
         app.set_managed(managed.clone());
     }
+    let filter = app.get_account_filter();
+    app.set_choices(model(accounts.iter().filter(|account| matches(account, &filter)).cloned()));
     app.set_accounts(model(accounts));
     let signers = wallet.signers.list().into_iter().filter(|signer| signer.kind == saf0o_core::signers::Kind::Seed);
     app.set_signers(model(signers.map(|signer| {
@@ -1066,6 +1074,23 @@ pub fn refresh(app: &App, wallet: &Wallet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accounts_are_found_by_every_word_in_any_order() {
+        let account = AccountItem {
+            name: "Hot Savings".into(),
+            id: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045".into(),
+            kind: "Ledger".into(),
+            ..AccountItem::default()
+        };
+        // An address pasted in small letters, a part from its middle, and words from different places.
+        for found in ["", "  ", "savings hot", "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", "e53415", "ledger sav"] {
+            assert!(matches(&account, found), "{found}");
+        }
+        for other in ["trezor", "hot trezor", "0xd9"] {
+            assert!(!matches(&account, other), "{other}");
+        }
+    }
 
     #[test]
     fn amounts_are_never_shown_larger_than_they_are() {
