@@ -1,6 +1,6 @@
 //! Private keys: derivation, signatures and the encrypted form they are stored in.
 
-use aes::cipher::{Block, BlockCipherDecrypt, KeyInit};
+use aes::cipher::{Block, BlockCipherDecrypt, BlockCipherEncrypt, KeyInit};
 use alloy_primitives::{Address, B256, eip191_hash_message, hex, keccak256};
 use ring::{aead, hmac, pbkdf2};
 use secp256k1::{
@@ -149,6 +149,62 @@ impl Secret {
         Some(Self::Keys(vec![bytes]))
     }
 
+    pub fn new_private_key() -> Zeroizing<String> {
+        loop {
+            let bytes = Zeroizing::new(crate::random::<32>());
+            if Key::new(*bytes).is_some() {
+                return Zeroizing::new(hex::encode_prefixed(*bytes));
+            }
+        }
+    }
+
+    /// Opens a keystore file, version 3, as Geth and other wallets write it. Slow: it hashes the password.
+    pub fn from_keystore(file: &str, password: &str) -> Result<Self, &'static str> {
+        const UNKNOWN: &str = "This is not a keystore file this app can read";
+        let file: Value = serde_json::from_str(file).map_err(|_| UNKNOWN)?;
+        let crypto = if file["crypto"].is_object() { &file["crypto"] } else { &file["Crypto"] };
+        if file["version"] != 3 || crypto["cipher"] != "aes-128-ctr" {
+            return Err(UNKNOWN);
+        }
+        let bytes = |value: &Value| value.as_str().and_then(|text| hex::decode(text).ok()).ok_or(UNKNOWN);
+        let params = &crypto["kdfparams"];
+        let number = |name: &str| params[name].as_u64().and_then(|value| u32::try_from(value).ok()).ok_or(UNKNOWN);
+        let salt = bytes(&params["salt"])?;
+        let mut key = Zeroizing::new([0; 32]);
+        match crypto["kdf"].as_str() {
+            Some("scrypt") => {
+                let (n, r, p) = (number("n")?, number("r")?, number("p")?);
+                // At most 1 GB of memory, or a file could stop the computer.
+                if !n.is_power_of_two() || u64::from(n) * u64::from(r) > 1 << 23 || p > 16 {
+                    return Err(UNKNOWN);
+                }
+                let params = scrypt::Params::new(n.ilog2() as u8, r, p).map_err(|_| UNKNOWN)?;
+                scrypt::scrypt(password.as_bytes(), &salt, &params, &mut *key).map_err(|_| UNKNOWN)?;
+            }
+            Some("pbkdf2") if params["prf"] == "hmac-sha256" => {
+                let rounds = std::num::NonZeroU32::new(number("c")?.min(10_000_000)).ok_or(UNKNOWN)?;
+                pbkdf2::derive(pbkdf2::PBKDF2_HMAC_SHA256, rounds, &salt, password.as_bytes(), &mut *key);
+            }
+            _ => return Err(UNKNOWN),
+        }
+        let mut data = Zeroizing::new(bytes(&crypto["ciphertext"])?);
+        let mac = keccak256([&key[16..], &data[..]].concat());
+        if bytes(&crypto["mac"])? != mac[..] {
+            return Err("The password of the file is wrong");
+        }
+        let iv: [u8; 16] = bytes(&crypto["cipherparams"]["iv"])?.try_into().map_err(|_| UNKNOWN)?;
+        let aes = aes::Aes128::new(key[..16].try_into().expect("16 bytes"));
+        for (index, chunk) in data.chunks_mut(16).enumerate() {
+            let counter = u128::from_be_bytes(iv).wrapping_add(index as u128);
+            let mut mask = Block::<aes::Aes128>::from(counter.to_be_bytes());
+            aes.encrypt_block(&mut mask);
+            chunk.iter_mut().zip(mask.iter()).for_each(|(byte, mask)| *byte ^= mask);
+        }
+        let secret: [u8; 32] = data[..].try_into().map_err(|_| UNKNOWN)?;
+        Key::new(secret).ok_or(UNKNOWN)?;
+        Ok(Self::Keys(vec![secret]))
+    }
+
     /// Text in the stored format: the seed, or private keys joined with colons, in hex.
     fn parse(text: &str) -> Option<Self> {
         if !text.bytes().all(|byte| byte.is_ascii_hexdigit() || byte == b':') {
@@ -239,7 +295,7 @@ fn check_phrase(phrase: &str) -> Option<()> {
     matches.then_some(())
 }
 
-fn derive_key(password: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
+pub(crate) fn derive_key(password: &str, salt: &[u8]) -> Zeroizing<[u8; 32]> {
     let mut key = Zeroizing::new([0; 32]);
     let params = scrypt::Params::new(15, 8, 1).expect("fixed parameters are valid");
     scrypt::scrypt(password.as_bytes(), salt, &params, &mut *key).expect("32 bytes is a valid length");
@@ -359,6 +415,22 @@ pub(crate) mod tests {
             assert_eq!(signature.to_hex(), case["result"].as_str().unwrap());
             assert_eq!(signature.recover(eip191_hash_message(&message)), Some(key.address()));
         }
+    }
+
+    #[test]
+    fn keystore_files_of_other_wallets_open() {
+        let file = include_str!("../tests/fixtures/keystore.json");
+        assert!(Secret::from_keystore(file, "file password") == Ok(Secret::Keys(vec![[7; 32]])));
+        assert!(Secret::from_keystore(file, "other") == Err("The password of the file is wrong"));
+        // The PBKDF2 example of the Web3 Secret Storage definition.
+        let file = r#"{"crypto":{"cipher":"aes-128-ctr","cipherparams":{"iv":"6087dab2f9fdbbfaddc31a909735c1e6"},
+            "ciphertext":"5318b4d5bcd28de64ee5559e671353e16f075ecae9f99c7a79a38af5f869aa46","kdf":"pbkdf2","kdfparams":
+            {"c":262144,"dklen":32,"prf":"hmac-sha256","salt":"ae3cd4e7013836a3df6bd7241b12db061dbe2c6785853cce422d148a624ce0bd"},
+            "mac":"517ead924a9d0dc3124507e3393d175ce3ff7c1e96529c6c555ce9e51205e9b2"},"version":3}"#;
+        let key = hex!("7a28b5ba57c53603b0b07b56bba752f7784bf506fa95edc395f5cf6c7514fe9d");
+        assert!(Secret::from_keystore(file, "testpassword") == Ok(Secret::Keys(vec![key])));
+        let greedy = file.replace("pbkdf2", "scrypt").replace("\"c\":262144", "\"n\":1073741824,\"r\":8,\"p\":1");
+        assert!(Secret::from_keystore(&greedy, "testpassword").is_err(), "it would take a terabyte of memory");
     }
 
     #[test]

@@ -3,7 +3,7 @@
 use std::{
     collections::{HashMap, HashSet},
     io,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         Arc, Mutex, RwLock,
         atomic::{AtomicBool, Ordering},
@@ -71,6 +71,7 @@ pub enum Event {
 }
 
 pub struct Wallet {
+    folder: PathBuf,
     main: RwLock<Main>,
     store: Store,
     dirty: AtomicBool,
@@ -99,10 +100,12 @@ impl Wallet {
         // Fails only when a provider is installed already, which is just as good.
         #[expect(deprecated, reason = "ring has no post-quantum key exchange; aws-lc does not cross-compile here")]
         let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::backup::apply_staged(directory)?;
         let store = Store::new(directory)?;
         let stored = store.load()?;
         let fresh = stored.is_none();
         let wallet = Arc::new(Self {
+            folder: directory.into(),
             main: RwLock::new(stored.unwrap_or_default()),
             store,
             dirty: AtomicBool::new(fresh),
@@ -129,6 +132,11 @@ impl Wallet {
         tokio::spawn(crate::activity::follow_activity(Arc::downgrade(&wallet)));
         tokio::spawn(crate::lock::watch(Arc::downgrade(&wallet)));
         Ok(wallet)
+    }
+
+    /// Where the profile is stored.
+    pub fn folder(&self) -> &Path {
+        &self.folder
     }
 
     pub fn set_visible(&self, visible: bool) {

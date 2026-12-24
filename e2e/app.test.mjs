@@ -2,7 +2,7 @@
 // Needs Xvfb and xdotool, and port 1248 must be free.
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { after, before, test } from 'node:test'
@@ -94,4 +94,24 @@ test('connect, unlock and sign, then send', { timeout: 15000 }, async () => {
   await pause(800)
   await click(...APPROVE)
   assert.equal(Transaction.from(chain.mined[0]).hash, (await sent).result)
+})
+
+test('the first start takes over the profile of the Electron app without a question', async () => {
+  const folder = await mkdtemp(path.join(tmpdir(), 'saf0o-update-'))
+  const [old, fresh] = [path.join(folder, 'old'), path.join(folder, 'new')]
+  const state = pointAt(JSON.parse(await readFile(path.join(directory, 'state.json'))), server)
+  const config = JSON.stringify({ main: { __: { 77: { main: { ...state, _version: 77 } } } } })
+  await mkdir(old)
+  await writeFile(path.join(old, 'config.json'), config)
+  const updated = spawn(target('saf0o-native'), [fresh, old], { env, stdio: 'ignore' })
+  const taken = await until(async () => {
+    const text = await readFile(path.join(fresh, 'state.json'), 'utf8').catch(() => null)
+    return text && JSON.parse(text)
+  })
+  const ended = new Promise((resolve) => updated.once('exit', resolve))
+  updated.kill()
+  await ended
+  assert.deepEqual(Object.keys(taken.accounts), [account])
+  assert.equal(await readFile(path.join(old, 'config.json'), 'utf8'), config, 'the old profile must not change')
+  await rm(folder, { recursive: true })
 })

@@ -1,8 +1,8 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record }
-export enum AddKind { menu, create, phrase, key, watch }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup }
+export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
 export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string }
@@ -257,11 +257,15 @@ export component AddPage inherits VerticalLayout {
     callback next(string);
     callback go(Page);
     callback generate();
+    callback generate-key();
+    callback choose-keystore();
+    callback import-keystore(string, string, string, string);
+    property <string> file-password;
     callback import-phrase(string, string, string);
     callback import-key(string, string, string);
     callback watch(string, string);
     Header {
-        title: kind == AddKind.menu ? "Add account" : kind == AddKind.create ? "New recovery phrase" : kind == AddKind.phrase ? "Import phrase" : kind == AddKind.key ? "Import private key" : "Watch address";
+        title: kind == AddKind.menu ? "Add account" : kind == AddKind.create ? "New recovery phrase" : kind == AddKind.phrase ? "Import phrase" : kind == AddKind.key ? "Import private key" : kind == AddKind.single ? "New private key" : kind == AddKind.keystore ? "Import keystore file" : "Watch address";
         back-clicked => { if (kind == AddKind.menu) { root.go(Page.accounts); } else { kind = AddKind.menu; phrase = ""; } }
     }
     ScrollView {
@@ -273,6 +277,8 @@ export component AddPage inherits VerticalLayout {
                 Action { text: "Create a new recovery phrase"; primary: true; clicked => { root.generate(); kind = AddKind.create; } }
                 Action { text: "Import a recovery phrase"; clicked => { kind = AddKind.phrase; } }
                 Action { text: "Import a private key"; clicked => { kind = AddKind.key; } }
+                Action { text: "Import a keystore file"; clicked => { root.choose-keystore(); } }
+                Action { text: "Create a single private key"; clicked => { root.generate-key(); kind = AddKind.single; } }
                 Action { text: "Watch an address"; clicked => { kind = AddKind.watch; } }
                 if signers.length > 0: Divider {}
                 if signers.length > 0: Muted { text: "Next account of a phrase you have"; }
@@ -284,6 +290,13 @@ export component AddPage inherits VerticalLayout {
                 Card { VerticalLayout { padding: 16px; Mono { text: root.phrase; font-size: 16px; wrap: word-wrap; } } }
                 Check { text: "I wrote the words down"; checked <=> root.saved; }
             }
+            if kind == AddKind.single: VerticalLayout {
+                spacing: 14px;
+                Paragraph { text: "Write this key down or store it in a safe place. Anyone who has it can take your money. Without it, nobody can restore the account."; }
+                Card { VerticalLayout { padding: 16px; Text { text: root.phrase; color: Theme.text; font-family: Theme.mono; font-size: 14px; wrap: char-wrap; min-width: 0px; } } }
+                Check { text: "I saved the key"; checked <=> root.saved; }
+            }
+            if kind == AddKind.keystore: Field { label: "Password of the file"; secret: true; text <=> root.file-password; }
             if kind == AddKind.phrase: words := Field { label: "Recovery phrase"; placeholder: "12 to 24 words"; multiline: true; mono: true; text <=> root.phrase; }
             if kind == AddKind.key: Field { label: "Private key"; placeholder: "0x…"; secret: true; mono: true; text <=> root.phrase; }
             if kind == AddKind.watch: Field { label: "Address"; placeholder: "0x… or name.eth"; mono: true; text <=> root.phrase; }
@@ -300,11 +313,12 @@ export component AddPage inherits VerticalLayout {
                 if message != "": Notice { text: message; ink: Theme.danger; }
                 Action {
                     primary: true;
-                    text: busy ? "Working…" : kind == AddKind.create ? "Create the account" : "Add account";
-                    enabled: !busy && root.phrase != "" && (kind != AddKind.create || root.saved) && (kind == AddKind.watch || (root.first != "" && root.first == root.second && (!root.weak || root.accept-weak)));
+                    text: busy ? "Working…" : kind == AddKind.create || kind == AddKind.single ? "Create the account" : "Add account";
+                    enabled: !busy && root.phrase != "" && ((kind != AddKind.create && kind != AddKind.single) || root.saved) && (kind != AddKind.keystore || root.file-password != "") && (kind == AddKind.watch || (root.first != "" && root.first == root.second && (!root.weak || root.accept-weak)));
                     clicked => {
                         if (kind == AddKind.watch) { root.watch(root.phrase, name.text); }
-                        else if (kind == AddKind.key) { root.import-key(root.phrase, root.first, name.text); }
+                        else if (kind == AddKind.keystore) { root.import-keystore(root.phrase, root.file-password, root.first, name.text); }
+                        else if (kind == AddKind.key || kind == AddKind.single) { root.import-key(root.phrase, root.first, name.text); }
                         else { root.import-phrase(root.phrase, root.first, name.text); }
                     }
                 }
@@ -631,7 +645,7 @@ export component SettingsPage inherits VerticalLayout {
         VerticalLayout {
             padding: 20px; spacing: 18px; alignment: start;
             if message != "": Notice { text: message; ink: Theme.danger; }
-            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Add a token", page: Page.token }]: Action { text: link.text; clicked => { root.go(link.page); } }
+            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Add a token", page: Page.token }, { text: "Backup and restore", page: Page.backup }]: Action { text: link.text; clicked => { root.go(link.page); } }
             Divider {}
             Label { text: "Lock accounts after"; font-weight: 600; }
             Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: settings.auto-lock; chosen(i) => { root.set-auto-lock(i); } }
@@ -738,19 +752,56 @@ export component TokenPage inherits VerticalLayout {
 
 export component WelcomePage inherits VerticalLayout {
     in property <string> message;
-    in property <bool> busy;
     callback import();
     callback skip();
     padding: 28px; spacing: 18px; alignment: center;
     HorizontalLayout { alignment: center; Image { source: @image-url("../assets/icon.png"); width: 72px; height: 72px; accessible-role: none; } }
-    Label { text: "Bring your wallet along"; font-size: 23px; font-weight: 600; horizontal-alignment: center; }
-    Paragraph { text: "This copies your accounts, keys, networks and connected apps from the current Saf0o app. That app and its files stay as they are. Your passwords stay the same."; horizontal-alignment: center; }
+    Label { text: "Your wallet could not be opened"; font-size: 23px; font-weight: 600; horizontal-alignment: center; }
+    Paragraph { text: "The profile of the last version is still there and did not change."; horizontal-alignment: center; }
     if message != "": Notice { text: message; ink: Theme.danger; }
-    Action { primary: true; text: busy ? "Copying…" : "Copy my wallet"; enabled: !busy; clicked => { root.import(); } }
-    Action { text: "Start empty"; enabled: !busy; clicked => { root.skip(); } }
+    Action { primary: true; text: "Try again"; clicked => { root.import(); } }
+    Action { text: "Start with an empty wallet"; clicked => { root.skip(); } }
+}
+
+export component BackupPage inherits VerticalLayout {
+    in property <string> message;
+    in property <bool> busy;
+    // Set after a backup was opened: what is in it.
+    in property <string> found;
+    callback go(Page);
+    callback save(string);
+    callback open(string);
+    callback restore();
+    pure callback is-weak(string) -> bool;
+    property <bool> accept-weak;
+    property <bool> weak: first.text != "" && root.is-weak(first.text);
+    Header { title: "Backup and restore"; back-clicked => { root.go(Page.settings); } }
+    ScrollView {
+        vertical-stretch: 1;
+        VerticalLayout {
+            padding: 20px; spacing: 16px; alignment: start;
+            if message != "": Notice { text: message; }
+            Label { text: "Save a backup"; font-weight: 600; }
+            Paragraph { text: "One encrypted file with your accounts, keys, contacts and settings. You need the password below to open it, and the usual passwords to use the keys. Browser pairings are not in it."; }
+            first := Field { label: "Password of the backup"; secret: true; placeholder: "At least 8 characters, better 12 or more"; }
+            second := Field { label: "Repeat the password"; secret: true; }
+            if root.weak: Check { text: "This password is easy to guess. Use it anyway"; checked <=> root.accept-weak; }
+            if first.text != "" && second.text != "" && first.text != second.text: Muted { text: "The passwords differ"; color: Theme.warning; }
+            Action { primary: true; text: busy ? "Working…" : "Save the backup"; enabled: !busy && first.text != "" && first.text == second.text && (!root.weak || root.accept-weak); clicked => { root.save(first.text); } }
+            Divider {}
+            Label { text: "Restore a backup"; font-weight: 600; }
+            Paragraph { text: "This replaces everything in the app. The current accounts and settings move to a folder next to the new ones."; }
+            old := Field { label: "Password of the backup"; secret: true; }
+            Action { text: "Choose a backup"; enabled: !busy && old.text != ""; clicked => { root.open(old.text); } }
+            if found != "": Notice { text: found; }
+            if found != "": Action { text: "Replace everything and start again"; ink: Theme.danger; enabled: !busy; clicked => { root.restore(); } }
+        }
+    }
 }
 
 export component ContactsPage inherits VerticalLayout {
+    in property <string> message;
+    callback files(bool);
     in property <[ContactItem]> contacts;
     callback go(Page);
     callback open(ContactItem);
@@ -768,6 +819,12 @@ export component ContactsPage inherits VerticalLayout {
                 Mono { text: contact.id; font-size: 11px; color: Theme.muted; overflow: elide; accessible-role: none; }
             }
         }
+    }
+    if message != "": VerticalLayout { padding: 14px; Notice { text: message; } }
+    HorizontalLayout {
+        padding: 14px; spacing: 10px;
+        Action { small: true; text: "Import a file"; horizontal-stretch: 1; clicked => { root.files(false); } }
+        Action { small: true; text: "Export to a file"; horizontal-stretch: 1; enabled: contacts.length > 0; clicked => { root.files(true); } }
     }
 }
 

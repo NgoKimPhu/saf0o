@@ -5,10 +5,15 @@ mod platform;
 mod view;
 
 use std::{
+    cell::RefCell,
     fs,
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
-    sync::{Arc, Mutex},
+    rc::Rc,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -18,6 +23,7 @@ use saf0o_core::{
     accounts::parse_address,
     api::server,
     assets::{Holding, parse_units, transfer},
+    backup,
     gas::Fees,
     history::State,
     import,
@@ -25,7 +31,7 @@ use saf0o_core::{
     operation::Operation,
     requests::Kind,
     rpc::{RpcError, RpcResult},
-    state::Main,
+    state::{Main, write_private},
     wallet::Event,
 };
 use serde_json::{Value, json};
@@ -43,6 +49,24 @@ struct Ui {
     app: Weak<App>,
     wallet: Arc<Wallet>,
     runtime: tokio::runtime::Handle,
+}
+
+/// Start the app again after it ended, for a restored profile.
+static RESTART: AtomicBool = AtomicBool::new(false);
+
+fn file_error(error: std::io::Error) -> RpcError {
+    failed(format!("The file could not be used: {error}"))
+}
+
+fn read_file(path: &Path, limit: u64) -> RpcResult<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let file = fs::File::open(path).map_err(file_error)?;
+    file.take(limit + 1).read_to_end(&mut bytes).map_err(file_error)?;
+    if bytes.len() as u64 > limit { Err(failed("The file is too large")) } else { Ok(bytes) }
+}
+
+fn read_text(path: &Path) -> RpcResult<String> {
+    String::from_utf8(read_file(path, 1024 * 1024)?).map_err(|_| failed("This is not a text file"))
 }
 
 fn failed(message: impl Into<String>) -> RpcError {
@@ -414,6 +438,81 @@ fn connect(app: &App, ui: &Ui) {
     });
 
     on!(on_generate, |_ui, app| app.set_phrase(Secret::new_phrase().as_str().into()));
+    on!(on_generate_key, |_ui, app| app.set_phrase(Secret::new_private_key().as_str().into()));
+    on!(on_choose_keystore, |ui, app| ui.compute(
+        |_| match platform::choose_file("Choose a keystore file", None) {
+            Some(path) => read_text(&path).map(Some),
+            None => Ok(None),
+        },
+        |_, app, file| {
+            if let Some(file) = file {
+                app.set_phrase(file.into());
+                app.set_add_kind(AddKind::Keystore);
+            }
+        },
+    ));
+    on!(on_import_keystore, |ui, app, file, old, password, name| ui.compute(
+        move |wallet| wallet.import_secret(Secret::from_keystore(&file, &old).map_err(failed)?, &password, &name),
+        |ui, app, ()| ui.go(app, Page::Home),
+    ));
+    on!(on_contact_files, |ui, app, save| ui.compute(
+        move |wallet| {
+            let name = save.then_some("saf0o-contacts.json");
+            let Some(path) = platform::choose_file("Contacts", name) else { return Ok(String::new()) };
+            if save {
+                write_private(&path, wallet.export_contacts().as_bytes()).map_err(file_error)?;
+                return Ok("The contacts are saved".into());
+            }
+            let (added, skipped) = wallet.import_contacts(&read_text(&path)?)?;
+            Ok(format!("{added} added, {skipped} left out because the address or name is there already"))
+        },
+        |_, app, text| app.set_message(text.into()),
+    ));
+    on!(on_save_backup, |ui, app, password| ui.compute(
+        move |wallet| {
+            let name = format!("saf0o-{}.saf0o-backup", &saf0o_core::iso_time(saf0o_core::now_ms())[..10]);
+            let Some(path) = platform::choose_file("Save the backup", Some(&name)) else { return Ok("") };
+            let bytes = wallet.backup(&password)?;
+            // A backup that cannot be opened again is worse than none.
+            backup::open(&bytes, &password)?;
+            write_private(&path, &bytes).map_err(file_error)?;
+            Ok("The backup is saved. Keep it and its password in different places")
+        },
+        |_, app, text| app.set_message(text.into()),
+    ));
+    let opened: Arc<Mutex<Option<backup::Backup>>> = Arc::default();
+    let ready = opened.clone();
+    on!(on_open_backup, |ui, app, password| {
+        app.set_backup_found(SharedString::new());
+        let ready = ready.clone();
+        ui.compute(
+            move |_| {
+                let Some(path) = platform::choose_file("Choose a backup", None) else { return Ok(String::new()) };
+                let bytes = read_file(&path, backup::MAX_BYTES)?;
+                let found = backup::open(&bytes, &password)?;
+                let (date, accounts) = (found.created.get(..10).unwrap_or("?"), found.import.main.accounts.len());
+                let lost = found.import.unreadable.len();
+                let text = match lost {
+                    0 => format!("Backup of {date} with {accounts} accounts"),
+                    _ => format!("Backup of {date} with {accounts} accounts. {lost} key files in it cannot be read"),
+                };
+                *ready.lock().unwrap() = Some(found);
+                Ok(text)
+            },
+            |_, app, text| app.set_backup_found(text.into()),
+        );
+    });
+    on!(on_restore_backup, |ui, app| {
+        let Some(found) = opened.lock().unwrap().take() else { return };
+        app.set_backup_found(SharedString::new());
+        match backup::stage(&found, ui.wallet.folder()) {
+            Ok(()) => {
+                RESTART.store(true, Ordering::Relaxed);
+                let _ = slint::quit_event_loop();
+            }
+            Err(error) => app.set_message(slint::format!("Nothing changed: {error}")),
+        }
+    });
     on!(on_import_phrase, |ui, app, phrase, password, name| ui.compute(
         move |wallet| {
             let words = phrase.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ");
@@ -792,46 +891,56 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
     }
-    let focus: std::rc::Rc<std::cell::RefCell<Option<slint::Timer>>> = Default::default();
+    let focus: Rc<RefCell<Option<slint::Timer>>> = Default::default();
+    let has_old = old.join("config.json").exists();
 
-    if folder.join("state.json").exists() || !old.join("config.json").exists() {
-        let ui = start(&app, &tray, runtime.handle(), &folder)?;
-        ui.show();
-        #[cfg(debug_assertions)]
-        if let Ok(pictures) = std::env::var("SAF0O_PICTURES") {
-            pictures::take(ui.clone(), pictures.into());
-            slint::run_event_loop_until_quit()?;
-            return Ok(());
-        }
-        *focus.borrow_mut() = Some(watch_focus(&ui));
-    } else {
-        tray.on_quit(|| drop(slint::quit_event_loop()));
-        app.set_page(Page::Welcome);
+    let begin: Rc<dyn Fn() -> std::io::Result<()>> = {
         let (weak, tray, handle) = (app.as_weak(), tray.clone_strong(), runtime.handle().clone());
-        let focus = focus.clone();
-        app.on_import_profile(move |copy| {
-            let app = weak.unwrap();
-            app.set_message(SharedString::new());
-            let result = if copy {
-                import::read(&old).and_then(|import| {
-                    import.write(&folder)?;
-                    Ok(import.lost_accounts())
-                })
-            } else {
-                Ok(vec![])
-            };
-            match result.and_then(|lost| Ok((lost, start(&app, &tray, &handle, &folder)?))) {
-                Ok((lost, ui)) => {
-                    ui.go(&app, Page::Home);
-                    ui.wallet.set_visible(true);
-                    if !lost.is_empty() {
-                        let text = "Some keys could not be copied. Import them again with the recovery phrase or \
-                                    private key. Keep the old app until then:";
-                        add_notice(&app, &format!("{text}\n{}", lost.join("\n")));
-                    }
-                    *focus.borrow_mut() = Some(watch_focus(&ui));
-                }
-                Err(error) => app.set_message(format!("Nothing was copied: {error}").into()),
+        let folder = folder.clone();
+        Rc::new(move || {
+            let Some(app) = weak.upgrade() else { return Ok(()) };
+            let ui = start(&app, &tray, &handle, &folder)?;
+            ui.go(&app, Page::Home);
+            ui.show();
+            #[cfg(debug_assertions)]
+            if let Ok(pictures) = std::env::var("SAF0O_PICTURES") {
+                pictures::take(ui.clone(), pictures.into());
+                return Ok(());
+            }
+            *focus.borrow_mut() = Some(watch_focus(&ui));
+            Ok(())
+        })
+    };
+    // The first start after the update from the Electron app takes over its profile, without a question. The old
+    // files stay as they are.
+    let update = {
+        let (weak, folder, begin) = (app.as_weak(), folder.clone(), begin.clone());
+        move || {
+            let lost = import::read(&old).and_then(|import| {
+                import.write(&folder)?;
+                Ok(import.lost_accounts())
+            })?;
+            begin()?;
+            if let Some(app) = weak.upgrade().filter(|_| !lost.is_empty()) {
+                let text = "Some keys of the last version could not be read. Import them again with the recovery \
+                            phrase or private key:";
+                add_notice(&app, &format!("{text}\n{}", lost.join("\n")));
+            }
+            Ok::<(), std::io::Error>(())
+        }
+    };
+    if folder.join("state.json").exists() || folder.join("restore/state.json").exists() || !has_old {
+        begin()?;
+    } else if let Err(error) = update() {
+        log::error!("could not take over the old profile: {error}");
+        tray.on_quit(|| drop(slint::quit_event_loop()));
+        app.set_message(slint::format!("{error}"));
+        app.set_page(Page::Welcome);
+        let weak = app.as_weak();
+        app.on_import_profile(move |again| {
+            let result = if again { update() } else { begin() };
+            if let (Err(error), Some(app)) = (result, weak.upgrade()) {
+                app.set_message(slint::format!("{error}"));
             }
         });
         place(&app, 1.0);
@@ -839,6 +948,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         place(&app, 1.0);
     }
     slint::run_event_loop_until_quit()?;
+    if RESTART.load(Ordering::Relaxed) {
+        drop(lock);
+        std::process::Command::new(std::env::current_exe()?).args(std::env::args_os().skip(1)).spawn()?;
+    }
     Ok(())
 }
 
@@ -944,6 +1057,7 @@ mod pictures {
                 ("contacts", Page::Contacts),
                 ("contact", Page::Contact),
                 ("approvals", Page::Approvals),
+                ("backup", Page::Backup),
                 ("welcome", Page::Welcome),
             ] {
                 step(name, Box::new(move |ui, app| ui.go(app, page))).await;

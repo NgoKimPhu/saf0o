@@ -432,3 +432,15 @@ test('answers to apps are listed until the user clears them', async () => {
   await wallet.command('clear-activity')
   assert.deepEqual(await wallet.command('answers'), [])
 })
+
+test('contacts move through a file, and a taken name is left out', async () => {
+  const file = path.join(directory, 'contacts.json')
+  const entry = (address, name) => ({ address, name, note: '', provenance: { status: 'saved' }, createdAt: 1, updatedAt: 1 })
+  const { getAddress } = electron('ethers')
+  const entries = [entry(getAddress(TOKEN), 'Carol'), entry(getAddress('0x' + '88'.repeat(20)), 'carol')]
+  await writeFile(file, JSON.stringify({ format: 'frame-address-book', version: 2, exportedAt: new Date().toISOString(), entries }))
+  assert.deepEqual(await wallet.command(`import-contacts ${file}`), { Ok: [1, 1] })
+  const { importAddressBookExport } = electron('./compiled/resources/domain/addressBook/index.js')
+  const exported = JSON.parse(await wallet.command('export-contacts'))
+  assert.equal(importAddressBookExport({}, exported).imported, 1, 'the Electron app must be able to read it')
+})

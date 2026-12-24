@@ -4,16 +4,18 @@ use std::{fs, io, path::Path};
 
 use base64::{Engine, prelude::BASE64_STANDARD};
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use crate::{
+    api::peer_auth::DesktopIdentity,
+    now_ms,
     secrets::{self, Secrets, is_key},
     signers::{Stored, os},
     state::{Main, Store},
 };
 
 /// The only state version this code knows. The last Electron release writes it.
-const VERSION: u64 = 77;
+pub(crate) const VERSION: u64 = 77;
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
 /// Records of the Electron app's own windows and transaction tracking, which mean nothing here.
 const DROPPED: [&str; 13] = [
@@ -59,9 +61,8 @@ fn read_json(path: &Path) -> io::Result<Value> {
     Ok(serde_json::from_slice(&fs::read(path)?)?)
 }
 
-/// Reads the profile in `old` without changing it.
-pub fn read(old: &Path) -> io::Result<Import> {
-    let mut config = read_json(&old.join("config.json"))?;
+/// The state in the configuration of the Electron app. A backup has no identity for browsers, so it gets a new one.
+fn state_of(mut config: Value, new_identity: bool) -> io::Result<Main> {
     let versions = config["main"]["__"].as_object_mut().ok_or_else(|| invalid("no wallet state in the profile"))?;
     let newest = versions.keys().filter_map(|version| version.parse::<u64>().ok()).max();
     if newest != Some(VERSION) {
@@ -70,13 +71,37 @@ pub fn read(old: &Path) -> io::Result<Import> {
     let mut state = versions[&VERSION.to_string()]["main"].take();
     if let Some(state) = state.as_object_mut() {
         state.retain(|field, _| !DROPPED.contains(&field.as_str()));
+        if new_identity {
+            state.insert("desktopAuthIdentity".into(), json!(DesktopIdentity::generate(now_ms())));
+        }
     }
     let main: Main = serde_json::from_value(state)?;
     if !main.desktop_auth_identity.is_valid() {
         return Err(invalid("the stored wallet identity is invalid"));
     }
+    Ok(main)
+}
 
-    let mut import = Import { main, signers: vec![], keys: vec![], unreadable: vec![] };
+/// The profile in a backup.
+pub(crate) fn restored(config: Value, signers: Vec<(String, Value)>) -> io::Result<Import> {
+    let mut import = Import { main: state_of(config, true)?, signers: vec![], keys: vec![], unreadable: vec![] };
+    for (id, signer) in signers {
+        match Stored::parse(&serde_json::to_vec(&signer)?, &id) {
+            Ok(signer) => import.signers.push(signer),
+            Err(_) => import.unreadable.push(format!("{id}.json")),
+        }
+    }
+    Ok(import)
+}
+
+/// Reads the profile in `old` without changing it.
+pub fn read(old: &Path) -> io::Result<Import> {
+    let mut import = Import {
+        main: state_of(read_json(&old.join("config.json"))?, false)?,
+        signers: vec![],
+        keys: vec![],
+        unreadable: vec![],
+    };
     let key = std::cell::LazyCell::new(|| storage_key(old));
     for (name, file, format) in SERVICE_KEYS {
         if !old.join(file).exists() {
@@ -203,7 +228,6 @@ fn decrypt(sealed: &[u8], key: &[u8]) -> io::Result<Vec<u8>> {
 mod tests {
     use super::*;
     use crate::{keys::tests::vectors, signers::Signers};
-    use serde_json::json;
     use std::path::PathBuf;
 
     fn wrap(name: &str, signer: &Value, key: &[u8]) -> Value {

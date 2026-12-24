@@ -8,12 +8,13 @@ use crate::{
     Wallet,
     abi::is_visible,
     accounts::parse_address,
-    now_ms,
+    iso_time, now_ms,
     rpc::{RpcError, RpcResult},
     state::Main,
 };
 
 const FIELD: &str = "addressBook";
+const FORMAT: &str = "frame-address-book";
 const MAX_CONTACTS: usize = 1000;
 const MAX_NAME: usize = 80;
 const MAX_NOTE: usize = 280;
@@ -99,6 +100,37 @@ impl Main {
 }
 
 impl Wallet {
+    /// All contacts as a file of the Electron app.
+    pub fn export_contacts(&self) -> String {
+        let file =
+            json!({ "format": FORMAT, "version": 2, "exportedAt": iso_time(now_ms()), "entries": self.contacts() });
+        format!("{file:#}\n")
+    }
+
+    /// Adds the contacts of a file. Returns how many are new and how many were left out, because the address or
+    /// the name is taken.
+    pub fn import_contacts(&self, file: &str) -> RpcResult<(usize, usize)> {
+        let file: Value = serde_json::from_str(file).map_err(|_| failed("This is not a contacts file"))?;
+        let entries = file["entries"].as_array().filter(|_| file["format"] == FORMAT);
+        let entries = entries.ok_or_else(|| failed("This is not a contacts file"))?;
+        let parse = |entry: &Value| {
+            let text = |field: &str| entry[field].as_str().unwrap_or_default().to_owned();
+            // Version 1 had no notes about how an address was checked.
+            let checked = file["version"] == 2 && entry["provenance"]["status"] == "verified-out-of-band";
+            Ok((parse_address(&text("address"))?, text("name"), text("note"), checked))
+        };
+        let entries = entries.iter().map(parse).collect::<Result<Vec<_>, RpcError>>()?;
+        let now = now_ms();
+        Ok(self.update(|main| {
+            let mut added = 0;
+            for (address, name, note, checked) in &entries {
+                let known = main.contacts().any(|contact| contact.address == address.to_string());
+                added += usize::from(!known && main.save_contact(*address, name, note, *checked, now).is_ok());
+            }
+            (added, entries.len() - added)
+        }))
+    }
+
     /// All contacts by name.
     pub fn contacts(&self) -> Vec<Contact> {
         let mut all: Vec<Contact> = self.read(|main| main.contacts().collect());

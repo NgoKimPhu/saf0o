@@ -17,7 +17,7 @@ tests, then tick the item.
 ## 1. Daily use
 - [x] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)
 - [x] Contacts: add, edit, delete, save a contract from a review (`main/addressBook`, `app/dash/AddressBook`)
-- [ ] Contacts: import and export a file (`main/addressBook/files.ts`). Needs a file dialog, like the keystore import
+- [x] Contacts: import and export a file (`main/addressBook/files.ts`)
 - [x] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
 - [x] ENS names in Send, contacts, watched accounts and reviews (`main/nebula`, `resolveEnsName`)
 - [ ] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). After the outbound allowlist
@@ -41,9 +41,9 @@ tests, then tick the item.
 - Pass check: signed bytes equal the Electron app's for the same request. New crates need a scan first (rule in `NOTES.md`).
 
 ## 3. Accounts and protection
-- [ ] Import a keystore file, create a single key (`createFromKeystore`, `generatedWallet.js`)
+- [x] Import a keystore file (version 3; version 1 of 2015 is dropped), create a single key (`createFromKeystore`, `generatedWallet.js`)
 - [x] Password strength rule: at least 8, confirm below 12 characters or digits only
-- [ ] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`)
+- [x] Profile backup and restore (`main/profileBackup.ts`, `app/dash/Settings/Recovery`). Reads backups of the old app too
 - [ ] Dapp guardrails (`main/provider/dappGuardrail*.ts`, `DappGuardrailEditor`)
 - [ ] App details, per-app chain, muted warnings (`app/dash/Dapps/DappDetails`, `mute`)
 - [x] Outbound allowlist (`main/egress`): `core/src/web.rs`, and `clippy.toml` forbids other HTTP clients
@@ -73,7 +73,7 @@ tests, then tick the item.
 - [ ] macOS: panel at the screen edge, global shortcut, lock before sleep
 
 ## 7. Replace the old app (owner, 2026-12-24: "just ordinary update", no migration step for the user)
-- [ ] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
+- [x] First start converts the existing `saf0o` profile by itself: no welcome question, same passwords. Keep the old files
       untouched until the owner says otherwise. Show the user only what could not be read
 - [ ] Same name, exe, folder and profile place as the old app, so shortcuts and the companion pairing keep working
 - [ ] Every old setting is either used or listed here as dropped. Compare with `main/store/state/index.ts`, line by line

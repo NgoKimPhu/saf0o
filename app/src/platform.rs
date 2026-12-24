@@ -26,8 +26,8 @@ pub fn open_link(url: &str) {
 #[cfg(test)]
 pub use system::is_key;
 pub use system::{
-    foreground_is_ours, mouse_at_edge, notify, set_transparency, start_with_computer, tray_icon_size, use_shortcut,
-    work_area,
+    choose_file, foreground_is_ours, mouse_at_edge, notify, set_transparency, start_with_computer, tray_icon_size,
+    use_shortcut, work_area,
 };
 
 pub struct Area {
@@ -42,6 +42,9 @@ mod system {
     use super::Area;
     use serde_json::Value;
     use std::{
+        ffi::OsString,
+        os::windows::ffi::OsStringExt,
+        path::PathBuf,
         ptr,
         sync::{Mutex, mpsc},
         thread,
@@ -53,7 +56,7 @@ mod system {
             Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW},
             Threading::{GetCurrentProcessId, GetCurrentThreadId},
         },
-        UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+        UI::{Controls::Dialogs::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
     };
 
     pub fn open(url: &str) {
@@ -203,6 +206,39 @@ mod system {
         unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(fade), alpha) };
     }
 
+    /// Asks for a file: a new one to write when `name` is set, or else one to read. Blocks until the user answers.
+    pub fn choose_file(title: &str, name: Option<&str>) -> Option<PathBuf> {
+        let (title, filter) = (wide(title), wide("All files\0*.*\0"));
+        let mut path = vec![0u16; 4096];
+        for (to, from) in path.iter_mut().zip(name.unwrap_or_default().encode_utf16()) {
+            *to = from;
+        }
+        // SAFETY: the structure is plain data. Its strings end with a zero and live until the call returns, and
+        // `nMaxFile` is the real size of the buffer.
+        let chosen = unsafe {
+            let mut ask: OPENFILENAMEW = std::mem::zeroed();
+            ask.lStructSize = size_of::<OPENFILENAMEW>() as u32;
+            ask.lpstrTitle = title.as_ptr();
+            ask.lpstrFilter = filter.as_ptr();
+            ask.lpstrFile = path.as_mut_ptr();
+            ask.nMaxFile = path.len() as u32;
+            // Without NOCHANGEDIR the dialog changes the folder of the whole process.
+            ask.Flags = OFN_NOCHANGEDIR | OFN_EXPLORER;
+            match name {
+                Some(_) => {
+                    ask.Flags |= OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST;
+                    GetSaveFileNameW(&mut ask)
+                }
+                None => {
+                    ask.Flags |= OFN_FILEMUSTEXIST;
+                    GetOpenFileNameW(&mut ask)
+                }
+            }
+        };
+        let end = path.iter().position(|unit| *unit == 0)?;
+        (chosen != 0).then(|| OsString::from_wide(&path[..end]).into())
+    }
+
     fn wide(text: &str) -> Vec<u16> {
         text.encode_utf16().chain([0]).collect()
     }
@@ -313,6 +349,28 @@ mod system {
     pub fn open(url: &str) {
         let program = if cfg!(target_os = "macos") { "open" } else { "xdg-open" };
         let _ = std::process::Command::new(program).arg(url).spawn();
+    }
+
+    /// `title` and `name` are ours, without quotes.
+    pub fn choose_file(title: &str, name: Option<&str>) -> Option<std::path::PathBuf> {
+        let mut command;
+        if cfg!(target_os = "macos") {
+            let ask = match name {
+                Some(name) => format!("choose file name with prompt \"{title}\" default name \"{name}\""),
+                None => format!("choose file with prompt \"{title}\""),
+            };
+            command = std::process::Command::new("osascript");
+            command.args(["-e", &format!("POSIX path of ({ask})")]);
+        } else {
+            command = std::process::Command::new("zenity");
+            command.args(["--file-selection", "--title", title]);
+            if let Some(name) = name {
+                command.args(["--save", "--confirm-overwrite", "--filename", name]);
+            }
+        }
+        let output = command.output().ok().filter(|output| output.status.success())?;
+        let path = String::from_utf8(output.stdout).ok()?;
+        (!path.trim().is_empty()).then(|| path.trim_end_matches('\n').into())
     }
 
     pub fn tray_icon_size() -> Option<i32> {

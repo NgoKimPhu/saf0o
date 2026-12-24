@@ -184,6 +184,15 @@ impl Signers {
         self.list().pop().ok_or_else(|| failed("Could not add the signer"))
     }
 
+    /// Name and content of each signer file, for a backup. The user's password still encrypts them, but the
+    /// protection of this computer does not.
+    pub(crate) fn files(&self) -> Result<Vec<(String, Vec<u8>)>, RpcError> {
+        let file =
+            |signer: &Signer| Some((format!("{}.json", signer.stored.id), serde_json::to_vec(&signer.stored).ok()?));
+        let list = self.list.lock().unwrap();
+        list.iter().map(file).collect::<Option<_>>().ok_or_else(|| failed("Could not read the signers"))
+    }
+
     /// Slow: it hashes the password.
     pub fn unlock(&self, id: &str, password: &str) -> Result<(), RpcError> {
         let find = |list: &mut Vec<Signer>| list.iter().position(|signer| signer.stored.id == id);

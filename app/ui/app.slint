@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage } from "pages.slint";
 export { Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -83,6 +83,14 @@ export component App inherits Window {
     callback use-key(string, string);
     callback downgrade(string);
     callback generate();
+    callback generate-key();
+    callback choose-keystore();
+    callback import-keystore(string, string, string, string);
+    callback contact-files(bool);
+    in-out property <string> backup-found;
+    callback save-backup(string);
+    callback open-backup(string);
+    callback restore-backup();
     callback import-phrase(string, string, string);
     callback import-key(string, string, string);
     callback watch(string, string);
@@ -146,6 +154,7 @@ export component App inherits Window {
             width: 100%; height: 100%; message: root.message; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.next-account(id); }
             go(page) => { root.navigate(page); } generate => { root.generate(); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.watch(a, n); }
             import-phrase(p, w, n) => { root.import-phrase(p, w, n); } import-key(k, w, n) => { root.import-key(k, w, n); }
+            generate-key => { root.generate-key(); } choose-keystore => { root.choose-keystore(); } import-keystore(f, o, w, n) => { root.import-keystore(f, o, w, n); }
         }
         if page == Page.send: SendPage {
             width: 100%; height: 100%; assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.message; busy: root.busy;
@@ -191,8 +200,13 @@ export component App inherits Window {
             go(page) => { root.navigate(page); } add(i, address) => { root.add-token(i, address); }
         }
         if page == Page.contacts: ContactsPage {
-            width: 100%; height: 100%; contacts: root.contacts;
+            width: 100%; height: 100%; contacts: root.contacts; message: root.message; files(save) => { root.contact-files(save); }
             go(page) => { root.navigate(page); } open(contact) => { root.open-contact(contact, Page.contacts); }
+        }
+        if page == Page.backup: BackupPage {
+            width: 100%; height: 100%; message: root.message; busy: root.busy; found: root.backup-found;
+            go(page) => { root.navigate(page); } save(password) => { root.save-backup(password); } open(password) => { root.open-backup(password); }
+            restore => { root.restore-backup(); } is-weak(password) => { root.is-weak(password) }
         }
         if page == Page.contact: ContactPage {
             width: 100%; height: 100%; contact: root.contact; message: root.message;
@@ -203,7 +217,7 @@ export component App inherits Window {
             go(page) => { root.navigate(page); } refresh => { root.refresh-allowances(); } revoke(id) => { root.revoke-allowance(id); } clear => { root.clear-allowances(); }
         }
         if page == Page.welcome: WelcomePage {
-            width: 100%; height: 100%; message: root.message; busy: root.busy;
+            width: 100%; height: 100%; message: root.message;
             import => { root.import-profile(true); } skip => { root.import-profile(false); }
         }
         if pairing-code != "": Rectangle {
