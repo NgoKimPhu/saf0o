@@ -6,7 +6,9 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-alloy-primitives = { version = "1", features = ["serde"] }
+alloy-primitives = { version = "1", default-features = false, features = ["std", "serde", "rlp"] }
+alloy-rlp = { version = "0.3", default-features = false }
+aes = "0.9"
 base64 = "0.22"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 log = "0.4"
@@ -19,9 +21,15 @@ sha2 = "0.11"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "time", "macros", "fs"] }
 tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "handshake", "rustls-tls-native-roots"] }
 url = "2"
-rand_core = { version = "0.10" }
 getrandom = { version = "0.4" }
 uuid = { version = "1", features = ["v4", "v5"] }
+ring = "0.17"
+scrypt = { version = "0.12", default-features = false }
+secp256k1 = { version = "0.33", default-features = false, features = ["std", "recovery"] }
+zeroize = { version = "1", features = ["derive"] }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security_Cryptography"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "process", "io-util"] }

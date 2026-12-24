@@ -2,12 +2,16 @@
 
 pub mod api;
 pub mod chains;
+pub mod keys;
 pub mod origin;
 pub mod permission;
 pub mod provider;
 pub mod requests;
 pub mod rpc;
+pub mod signers;
 pub mod state;
+pub mod tx;
+pub mod typed_data;
 pub mod wallet;
 
 pub use wallet::Wallet;
