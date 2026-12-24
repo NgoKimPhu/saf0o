@@ -26,6 +26,8 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
   Ledger's library from `../saf0o/node_modules`, which the Electron app left there. If it is gone: `pnpm install` in a checkout of `electron`.
   Build the binary first: `cargo build -p saf0o-core --example headless`.
 
+- Logos: `core/src/logos.rs` downloads those of held tokens from CoinGecko into the profile's folder `logos`. Where they are is
+  the last column of `core/assets/tokens.tsv`. Marks of networks and Yearn's logos are in `app/assets`.
 - `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
   run `cargo run -p saf0o-core --example import_check <folder>` on Windows: it prints counts and writes nothing.
 

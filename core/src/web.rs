@@ -7,11 +7,12 @@ use reqwest::{Client, Method, StatusCode, redirect::Policy};
 use serde_json::Value;
 use url::Url;
 
-const HOSTS: [&str; 13] = [
+const HOSTS: [&str; 14] = [
     "api.etherscan.io",
     "api.g.alchemy.com",
     "api.geckoterminal.com",
     "api.github.com",
+    "assets.coingecko.com",
     "chainlist.org",
     "coins.llama.fi",
     "data.trezor.io",

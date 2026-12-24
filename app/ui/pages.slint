@@ -7,7 +7,7 @@ export struct DeviceAccount { path: string, address: string, short: string, know
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
-export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color }
+export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color, logo: image, coin: bool }
 export struct GasItem { network: string, price: string, base: string, tip: string, link: string, color: color }
 export struct RequestItem { id: string, title: string, origin: string }
 export struct Line { label: string, value: string, mono: bool }
@@ -30,7 +30,7 @@ export struct Limits { known: bool, block: bool, contracts: string, spenders: st
 export struct PublicationItem { title: string, detail: string, places: [Line] }
 export struct SweepItem { key: string, text: string, amount: string, on: bool }
 export struct Companion { id: string, name: string }
-export struct NetworkItem { id: string, name: string, detail: string, on: bool }
+export struct NetworkItem { id: string, name: string, detail: string, on: bool, mark: image, color: color }
 export struct KeyItem { address: string, name: string, signing: bool, here: bool }
 export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, complete: bool, off: bool }
 export struct SignerItem { id: string, name: string }
@@ -119,6 +119,19 @@ component AccountRow inherits Pressable {
     }
 }
 
+/// The logo of an asset, or its first letter, with a dot in the color of the network.
+component AssetMark inherits Rectangle {
+    in property <AssetItem> asset;
+    width: 30px; height: 30px;
+    Rectangle {
+        x: 0; y: 0; width: 26px; height: 26px; border-radius: 13px; background: #1a2029; clip: true;
+        if asset.logo.width == 0: Label { text: asset.letter; font-size: 13px; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
+        // The mark of Ether needs a margin. Logos fill the circle.
+        if asset.logo.width > 0: Image { width: asset.coin ? 16px : 26px; height: self.width; source: asset.logo; image-rendering: smooth; accessible-role: none; }
+    }
+    Rectangle { x: 19px; y: 18px; width: 9px; height: 9px; border-radius: 4.5px; background: asset.color; border-width: 1px; border-color: Theme.bg; }
+}
+
 component AssetRow inherits Pressable {
     in property <AssetItem> asset;
     height: 58px; label: asset.symbol + " on " + asset.network + ", " + asset.amount + ", " + asset.usd;
@@ -129,11 +142,7 @@ component AssetRow inherits Pressable {
         padding-left: 8px; padding-right: 8px; spacing: 12px;
         VerticalLayout {
             alignment: center;
-            Rectangle {
-                width: 30px; height: 30px;
-                Rectangle { x: 0; y: 0; width: 26px; height: 26px; border-radius: 13px; background: #1a2029; Label { text: asset.letter; font-size: 13px; font-weight: 600; horizontal-alignment: center; accessible-role: none; } }
-                Rectangle { x: 19px; y: 18px; width: 9px; height: 9px; border-radius: 4.5px; background: asset.color; border-width: 1px; border-color: Theme.bg; }
-            }
+            AssetMark { asset: asset; }
         }
         VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
@@ -719,7 +728,8 @@ export component SendPage inherits VerticalLayout {
             background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
             clicked => { root.pick(item.key); }
             HorizontalLayout {
-                padding-left: 20px; padding-right: 20px;
+                padding-left: 20px; padding-right: 20px; spacing: 12px;
+                VerticalLayout { alignment: center; AssetMark { asset: item; } }
                 VerticalLayout { alignment: center; horizontal-stretch: 1; Label { text: item.symbol; font-weight: 600; accessible-role: none; } Muted { text: item.detail; overflow: elide; accessible-role: none; } }
                 Mono { text: item.amount; accessible-role: none; }
             }
@@ -732,6 +742,7 @@ export component SendPage inherits VerticalLayout {
             Card {
                 HorizontalLayout {
                     padding: 14px; spacing: 10px;
+                    VerticalLayout { alignment: center; AssetMark { asset: chosen; } }
                     VerticalLayout { horizontal-stretch: 1; alignment: center; Label { text: chosen.symbol; font-weight: 600; } Muted { text: chosen.detail; overflow: elide; } }
                     VerticalLayout { alignment: center; Mono { text: chosen.amount; horizontal-alignment: right; } Muted { text: chosen.usd; horizontal-alignment: right; } }
                     VerticalLayout { alignment: center; Action { small: true; text: "Change"; clicked => { root.pick(""); } } }
@@ -1306,6 +1317,14 @@ export component NetworksPage inherits VerticalLayout {
         vertical-stretch: 1;
         for network in networks: HorizontalLayout {
             height: 60px; padding-left: 20px; padding-right: 20px; spacing: 14px;
+            VerticalLayout {
+                alignment: center;
+                Rectangle {
+                    width: 24px; height: 24px;
+                    if network.mark.width > 0: Image { width: 24px; height: 24px; source: network.mark; colorize: network.color; accessible-role: none; }
+                    if network.mark.width == 0: Rectangle { width: 10px; height: 10px; border-radius: 5px; background: network.color; }
+                }
+            }
             Toggle { text: network.name; detail: network.detail; checked: network.on; horizontal-stretch: 1; toggled(on) => { root.toggled(network.id, on); } }
             VerticalLayout { alignment: center; Action { small: true; text: "Edit"; label: "Edit " + network.name; clicked => { root.open(network); } } }
         }

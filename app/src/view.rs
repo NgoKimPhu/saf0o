@@ -1,5 +1,7 @@
 //! Turns the wallet's state into what the screens show. Nothing here changes the wallet.
 
+use std::{borrow::Cow, cell::RefCell, collections::HashMap};
+
 use alloy_primitives::{Address, B256, U256};
 use saf0o_core::{
     Wallet,
@@ -669,8 +671,90 @@ pub fn chain_color(main: &Main, chain: u64) -> slint::Color {
     })
 }
 
-fn asset(main: &Main, holding: &Holding) -> AssetItem {
+/// The mark of a network, as white shapes. The screen gives it the network's color.
+fn chain_mark(chain: u64) -> Option<&'static [u8]> {
+    Some(match chain {
+        1 | 11155111 => include_bytes!("../assets/marks/ethereum.svg"),
+        10 | 11155420 => include_bytes!("../assets/marks/optimism.svg"),
+        100 => include_bytes!("../assets/marks/gnosis.svg"),
+        137 => include_bytes!("../assets/marks/polygon.svg"),
+        8453 | 84532 => include_bytes!("../assets/marks/base.svg"),
+        42161 => include_bytes!("../assets/marks/arbitrum.svg"),
+        747474 => include_bytes!("../assets/marks/katana.svg"),
+        _ => return None,
+    })
+}
+
+/// Logos that are part of the app: Yearn's, which CoinGecko does not have, and those of the tokens in its vaults.
+fn bundled_logo(chain: u64, token: Address) -> Option<&'static [u8]> {
+    Some(match (chain, format!("{token:?}").to_lowercase().as_str()) {
+        (1, "0x696d02db93291651ed510704c9b286841d506987" | "0xaaafea48472f77563961cdb53291dedfb46f9040") => {
+            include_bytes!("../assets/logos/ethereum-yvusd.png")
+        }
+        (1, "0x182863131f9a4630ff9e27830d945b1413e347e8" | "0xdc035d45d973e3ec169d2276ddab16f1e407384f") => {
+            include_bytes!("../assets/logos/ethereum-yvusds-1.png")
+        }
+        (1, "0xc56413869c6cdf96496f2b1ef801fedbdfa7ddb0" | "0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2") => {
+            include_bytes!("../assets/logos/ethereum-yvweth-1.png")
+        }
+        (
+            1,
+            "0x9f4330700a36b29952869fac9b33f45eedd8a3d8"
+            | "0x6440f144b7e50d6a8439336510312d2f54beb01d"
+            | "0x23346b04a7f55b8760e5860aa5a77383d63491cd",
+        ) => include_bytes!("../assets/logos/ethereum-ybold.png"),
+        (8453, "0xc3bd0a2193c8f027b82dde3611d18589ef3f62a9" | "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913") => {
+            include_bytes!("../assets/logos/base-yvusdc-h.png")
+        }
+        (747474, "0x80c34bd3a3569e126e7055831036aa7b212cb159" | "0x203a662b0bd271a6ed5a60edfbd04bfce608fd36") => {
+            include_bytes!("../assets/logos/katana-yvvbusdc.png")
+        }
+        (747474, "0xe007ca01894c863d7898045ed5a3b4abf0b18f37" | "0xee7d8bcfb72bc1880d0cf19822eb0a2e6577ab62") => {
+            include_bytes!("../assets/logos/katana-yvvbeth.png")
+        }
+        (747474, "0x9a6bd7b6fd5c4f87eb66356441502fc7dcdd185b" | "0x2dca96907fde857dd3d816880a0df407eeb2d2f2") => {
+            include_bytes!("../assets/logos/katana-yvvbusdt.png")
+        }
+        _ => return None,
+    })
+}
+
+/// Pictures that are already decoded. The screens are filled again at every change.
+fn picture(key: String, load: impl FnOnce() -> Option<slint::Image>) -> slint::Image {
+    thread_local!(static PICTURES: RefCell<HashMap<String, slint::Image>> = RefCell::default());
+    if let Some(known) = PICTURES.with_borrow(|pictures| pictures.get(&key).cloned()) {
+        return known;
+    }
+    let Some(image) = load() else { return slint::Image::default() };
+    PICTURES.with_borrow_mut(|pictures| pictures.insert(key, image.clone()));
+    image
+}
+
+fn mark(chain: u64) -> slint::Image {
+    picture(format!("mark {chain}"), || slint::Image::load_from_svg_data(chain_mark(chain)?).ok())
+}
+
+fn is_ether(holding: &Holding) -> bool {
+    holding.token.is_none() && holding.symbol == "ETH"
+}
+
+/// Empty when there is no logo. The screen then shows the first letter.
+fn logo(wallet: &Wallet, holding: &Holding) -> slint::Image {
+    if is_ether(holding) {
+        return mark(1);
+    }
+    picture(format!("{} {:?}", holding.chain, holding.token), || {
+        let stored = || wallet.logo(holding).map(Cow::Owned);
+        let bytes =
+            holding.token.and_then(|token| bundled_logo(holding.chain, token)).map(Cow::Borrowed).or_else(stored)?;
+        slint::Image::load_from_data(&bytes, None).ok()
+    })
+}
+
+fn asset(wallet: &Wallet, main: &Main, holding: &Holding) -> AssetItem {
     AssetItem {
+        logo: logo(wallet, holding),
+        coin: is_ether(holding),
         key: asset_key(holding).into(),
         symbol: holding.symbol.as_str().into(),
         detail: format!("{} · {}", holding.name, chain_name(main, holding.chain)).into(),
@@ -940,9 +1024,9 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     holdings.retain(|holding| main.chain(holding.chain).is_some_and(|chain| chain.on));
     let worth = |holding: &Holding| holding.usd().unwrap_or(-1.0);
     holdings.sort_by(|a, b| worth(b).total_cmp(&worth(a)).then_with(|| a.symbol.cmp(&b.symbol)));
-    app.set_assets(model(holdings.iter().map(|holding| asset(&main, holding))));
+    app.set_assets(model(holdings.iter().map(|holding| asset(wallet, &main, holding))));
     let chosen = holdings.iter().find(|holding| app.get_asset() == asset_key(holding).as_str());
-    app.set_chosen(chosen.map(|holding| asset(&main, holding)).unwrap_or_default());
+    app.set_chosen(chosen.map(|holding| asset(wallet, &main, holding)).unwrap_or_default());
 
     let in_side = |page| app.get_side_open() && app.get_side() == page;
     let heading = |request: &Pending| RequestItem {
@@ -1015,6 +1099,8 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let mut chains: Vec<_> = main.networks.ethereum.values().collect();
     chains.sort_by_key(|chain| (!chain.on, chain.id));
     let network = |chain: &&saf0o_core::state::Chain| NetworkItem {
+        mark: mark(chain.id),
+        color: chain_color(&main, chain.id),
         id: chain.id.to_string().into(),
         name: chain.name.as_str().into(),
         detail: match (chain.on, wallet.chains.is_connected(chain.id)) {
@@ -1074,6 +1160,19 @@ pub fn refresh(app: &App, wallet: &Wallet) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bundled_pictures_can_be_drawn() {
+        for chain in [1, 10, 100, 137, 8453, 42161, 747474] {
+            assert!(mark(chain).size().width > 0, "{chain}");
+        }
+        assert_eq!(mark(56).size().width, 0);
+        let vault = "0x696d02db93291651ed510704c9b286841d506987".parse().unwrap();
+        let logo = slint::Image::load_from_data(bundled_logo(1, vault).unwrap(), None).unwrap();
+        assert_eq!(logo.size().width, 128);
+        // The same address on another network is another token.
+        assert!(bundled_logo(10, vault).is_none());
+    }
 
     #[test]
     fn accounts_are_found_by_every_word_in_any_order() {

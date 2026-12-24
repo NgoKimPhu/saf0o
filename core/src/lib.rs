@@ -20,6 +20,7 @@ pub mod import;
 pub mod insight;
 pub mod keys;
 pub mod lock;
+pub mod logos;
 pub mod message;
 mod names;
 pub mod networks;

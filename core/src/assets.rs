@@ -52,6 +52,8 @@ struct Listed {
     decimals: u8,
     symbol: &'static str,
     name: &'static str,
+    /// Number and file name at CoinGecko, or empty. See `logos`.
+    logo: &'static str,
 }
 
 /// The bundled token list of one chain. Parsed on demand, because it is large and rarely needed.
@@ -66,8 +68,13 @@ fn listed(chain: u64) -> impl Iterator<Item = Listed> {
             decimals: fields.next()?.parse().ok()?,
             symbol: fields.next()?,
             name: fields.next()?,
+            logo: fields.next()?,
         })
     })
+}
+
+pub(crate) fn listed_logo(chain: u64, token: Address) -> Option<&'static str> {
+    listed(chain).find(|listed| listed.address == token).map(|listed| listed.logo).filter(|logo| !logo.is_empty())
 }
 
 /// Names of a chain in the price services: DefiLlama's chain, its id of the coin, and GeckoTerminal's network.
@@ -352,7 +359,8 @@ pub(crate) async fn follow_assets(wallet: Weak<Wallet>, mut events: tokio::sync:
             (balances, prices, discovery) = (None, None, None);
         }
         (account, chains) = (selected, connected);
-        if due(balances, REFRESH) && connected > 0 {
+        let refresh = due(balances, REFRESH) && connected > 0;
+        if refresh {
             // The known tokens first, because the whole list takes a moment.
             wallet.refresh_balances(false).await;
             balances = Some(Instant::now());
@@ -365,6 +373,9 @@ pub(crate) async fn follow_assets(wallet: Weak<Wallet>, mut events: tokio::sync:
         if due(prices, PRICE_REFRESH) && connected > 0 {
             wallet.refresh_prices().await;
             prices = Some(Instant::now());
+        }
+        if refresh {
+            wallet.load_logos().await;
         }
     }
 }
