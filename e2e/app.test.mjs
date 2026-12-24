@@ -96,6 +96,28 @@ test('connect, unlock and sign, then send', { timeout: 15000 }, async () => {
   assert.equal(Transaction.from(chain.mined[0]).hash, (await sent).result)
 })
 
+test('a request is never hidden behind the control panel', { timeout: 15000 }, async () => {
+  // In a narrow window the control panel covers the wallet, so it must give way.
+  await click(28, 32)
+  const covered = request('personal_sign', ['one', account])
+  await pause(800)
+  await click(...APPROVE)
+  assert.equal(verifyMessage('one', (await covered).result).toLowerCase(), account)
+
+  // In a wide one it stays open, and the request opens beside it.
+  xdo('windowsize', window, 850, 900)
+  await pause(300)
+  await click(28, 32)
+  const beside = request('personal_sign', ['two', account])
+  await pause(800)
+  await click(APPROVE[0] + 425, APPROVE[1])
+  assert.equal(verifyMessage('two', (await beside).result).toLowerCase(), account)
+  // The cross at the top right of the control panel, which is still there.
+  await click(397, 30)
+  xdo('windowsize', window, 425, 900)
+  await pause(300)
+})
+
 test('the first start takes over the profile of the Electron app without a question', async () => {
   const folder = await mkdtemp(path.join(tmpdir(), 'saf0o-update-'))
   const [old, fresh] = [path.join(folder, 'old'), path.join(folder, 'new')]

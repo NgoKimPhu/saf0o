@@ -655,6 +655,21 @@ pub fn asset_key(holding: &Holding) -> String {
     format!("{}:{}", holding.chain, holding.token.map(|token| token.to_string()).unwrap_or_default())
 }
 
+/// The colours the Electron app gave to networks.
+pub fn chain_color(main: &Main, chain: u64) -> slint::Color {
+    slint::Color::from_argb_encoded(match chain {
+        1 => 0xff7185c2,
+        10 => 0xffbd5d62,
+        100 => 0xff5f806f,
+        137 => 0xff8872b8,
+        8453 => 0xff5877c6,
+        42161 => 0xff5689ba,
+        747474 => 0xff9b8b61,
+        _ if main.chain(chain).is_some_and(|chain| chain.is_testnet) => 0xffb39a64,
+        _ => 0xff707a72,
+    })
+}
+
 fn asset(main: &Main, holding: &Holding) -> AssetItem {
     AssetItem {
         key: asset_key(holding).into(),
@@ -663,6 +678,10 @@ fn asset(main: &Main, holding: &Holding) -> AssetItem {
         amount: amount(holding.balance, holding.decimals, 6).into(),
         usd: holding.usd().map(usd).unwrap_or_default(),
         price: holding.price.map(usd).unwrap_or_default(),
+        name: holding.name.as_str().into(),
+        network: chain_name(main, holding.chain).into(),
+        letter: holding.symbol.chars().next().map(|first| first.to_uppercase().to_string()).unwrap_or_default().into(),
+        color: chain_color(main, holding.chain),
     }
 }
 
@@ -893,7 +912,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let shortcut = shortcut(wallet);
     let selected = main.current_account().unwrap_or_default();
     let mut accounts: Vec<_> = main.accounts.keys().filter_map(|id| account(wallet, &main, id)).collect();
-    accounts.sort_by(|a, b| a.name.cmp(&b.name));
+    accounts.sort_by_key(|account| (account.kind == "Watching", account.name.clone()));
     app.set_account(accounts.iter().find(|account| account.selected).cloned().unwrap_or_default());
     if let Some(managed) = accounts.iter().find(|account| account.id == app.get_managed().id) {
         app.set_managed(managed.clone());
@@ -918,6 +937,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let chosen = holdings.iter().find(|holding| app.get_asset() == asset_key(holding).as_str());
     app.set_chosen(chosen.map(|holding| asset(&main, holding)).unwrap_or_default());
 
+    let in_side = |page| app.get_side_open() && app.get_side() == page;
     let heading = |request: &Pending| RequestItem {
         id: request.id.as_str().into(),
         title: review(wallet, &main, request).title,
@@ -931,12 +951,12 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         }
     }
 
-    if app.get_page() == Page::Inspect {
+    if in_side(Page::Inspect) {
         let shown =
             wallet.inspected().map(|request| Review { problem: Default::default(), ..review(wallet, &main, &request) });
         app.set_inspected(shown.unwrap_or_default());
     }
-    if app.get_page() == Page::Publish {
+    if in_side(Page::Publish) {
         app.set_publications(model(wallet.publications().iter().map(|job| publication(&main, job))));
     }
     let prompt = wallet.hardware.prompt();
@@ -965,7 +985,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
             known: true,
         })
         .collect();
-    if app.get_page() == Page::Send {
+    if in_side(Page::Send) {
         app.set_parties(model(parties(&main, &contacts, &selected)));
     }
     app.set_contacts(model(contacts));

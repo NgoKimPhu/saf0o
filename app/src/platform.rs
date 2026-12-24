@@ -29,12 +29,12 @@ pub fn open_link(url: &str) {
 }
 
 #[cfg(not(windows))]
-pub use panel::{display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use panel::{clip, display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
 #[cfg(all(test, windows))]
 pub use system::is_key;
 pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
 #[cfg(windows)]
-pub use system::{display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
+pub use system::{clip, display_scale, foreground_is_ours, mouse_at_edge, set_transparency, use_shortcut, work_area};
 
 pub struct Area {
     pub x: i32,
@@ -57,7 +57,7 @@ mod system {
     };
     use windows_sys::Win32::{
         Foundation::{ERROR_FILE_NOT_FOUND, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM},
-        Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint},
+        Graphics::Gdi::{CreateRectRgn, MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint, SetWindowRgn},
         System::{
             LibraryLoader::GetModuleHandleW,
             Registry::{HKEY_CURRENT_USER, REG_SZ, RegDeleteKeyValueW, RegSetKeyValueW},
@@ -228,6 +228,25 @@ mod system {
         let alpha = 255 - isize::from(percent.min(100)) * 80 / 100;
         // SAFETY: the callback matches the expected type and uses only its arguments.
         unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(fade), alpha) };
+    }
+
+    /// Shows only this part of the window, from the left, or all of it. The window keeps its size when a panel opens, because
+    /// Windows shows a wrong picture for a moment while it resizes one.
+    pub fn clip(part: Option<(i32, i32)>) -> bool {
+        unsafe extern "system" fn cut(window: HWND, part: LPARAM) -> i32 {
+            // SAFETY: `part` is the reference below, and the system owns the region after the call.
+            unsafe {
+                if GetWindowTextLengthW(window) > 0 {
+                    let region = (*(part as *const Option<(i32, i32)>))
+                        .map_or(ptr::null_mut(), |(x, width)| CreateRectRgn(x, 0, x + width, i16::MAX.into()));
+                    SetWindowRgn(window, region, 1);
+                }
+            }
+            1
+        }
+        // SAFETY: the callback matches the expected type and runs only during the call.
+        unsafe { EnumThreadWindows(GetCurrentThreadId(), Some(cut), (&raw const part) as LPARAM) };
+        true
     }
 
     /// Asks for a file: a new one to write when `name` is set, or else one to read. Blocks until the user answers.
@@ -447,6 +466,10 @@ mod panel {
         None
     }
 
+    pub fn clip(_: Option<(i32, i32)>) -> bool {
+        false
+    }
+
     pub fn display_scale() -> Option<f32> {
         None
     }
@@ -514,6 +537,11 @@ mod panel {
         let pixels = |points: f64| (points * scale) as i32;
         let (width, height) = (pixels(free.size.width), pixels(free.size.height));
         Some(Area { x: pixels(free.origin.x), y: pixels(top), width, height })
+    }
+
+    /// The window is as wide as what it shows.
+    pub fn clip(_: Option<(i32, i32)>) -> bool {
+        false
     }
 
     pub fn display_scale() -> Option<f32> {

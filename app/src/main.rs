@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod platform;
+mod qr;
 mod view;
 
 use std::{
@@ -164,8 +165,30 @@ impl Ui {
         if page != Page::Add {
             app.set_phrase(SharedString::new());
         }
-        app.set_page(page);
+        let wallet =
+            [Page::Home, Page::Review, Page::Activity, Page::Record, Page::Approvals, Page::Balances, Page::Welcome];
+        let side = !wallet.contains(&page);
+        app.set_in_side(side);
+        if side {
+            app.set_side(page);
+            app.set_side_open(true);
+        } else {
+            app.set_page(page);
+            // Without room for both, the control panel covers the wallet.
+            if !app.get_split() {
+                app.set_side_open(false);
+            }
+        }
         view::refresh(app, &self.wallet);
+    }
+
+    /// Goes to a page of the wallet when a form of the control panel did its work.
+    fn finish(&self, app: &App, page: Page) {
+        if [Page::Add, Page::Device, Page::Send, Page::Sweep, Page::Deploy].contains(&app.get_side()) {
+            app.set_side(Page::Control);
+            app.set_side_open(false);
+        }
+        self.go(app, page);
     }
 
     /// The network behind an entry of the network lists.
@@ -176,7 +199,7 @@ impl Ui {
 
     fn open_review(&self, app: &App, id: &str) {
         app.set_review(Review { id: id.into(), ..Review::default() });
-        self.go(app, Page::Review);
+        self.finish(app, Page::Review);
     }
 
     fn holding(&self, key: &str) -> Option<Holding> {
@@ -240,6 +263,7 @@ impl Ui {
         if let Err(error) = app.show() {
             log::error!("could not show the window: {error}");
         }
+        app.invoke_load_gas(app.get_gas_network());
         // Before the first show the scale of the display is not known.
         self.place(&app);
         self.wallet.set_visible(true);
@@ -299,6 +323,14 @@ impl Ui {
         }
     }
 
+    fn quit(&self) {
+        self.wallet.lock_signers();
+        if let Err(error) = self.wallet.save() {
+            log::error!("could not save the profile: {error}");
+        }
+        let _ = slint::quit_event_loop();
+    }
+
     fn toggle(&self) {
         match self.app.upgrade() {
             Some(app) if app.window().is_visible() => self.hide(),
@@ -336,11 +368,23 @@ fn place(app: &App, size: f32) {
         window.set_size(PhysicalSize::new(grow(size.width), grow(size.height)));
     }
     let Some(area) = platform::work_area() else { return };
-    let width = ((WIDTH * scale) as i32).min(area.width);
+    let column = ((WIDTH * scale).ceil() as i32).min(area.width);
+    let (open, left, room) = (app.get_side_open(), app.get_settings().left, area.width >= 2 * column);
+    let shut = if left { 0 } else { column };
+    let clipped = platform::clip((room && !open).then_some((shut, column)));
+    let width = if room && (open || clipped) { 2 * column } else { column };
     let height = ((HEIGHT * scale) as i32).min(area.height - (2.0 * MARGIN * scale) as i32);
-    let x = if app.get_settings().left { area.x } else { area.x + area.width - width };
+    let x = if left { area.x } else { area.x + area.width - width };
     app.window().set_size(PhysicalSize::new(width as u32, height as u32));
     app.window().set_position(PhysicalPosition::new(x, area.y + (area.height - height) / 2));
+}
+
+fn back_from_contact(ui: &Ui, app: &App) {
+    let back = app.get_contact_back();
+    if back == Page::Review {
+        app.set_side_open(false);
+    }
+    ui.go(app, back);
 }
 
 /// Finds the networks where the managed account runs contract code, and its extra keys there.
@@ -465,16 +509,33 @@ fn connect(app: &App, ui: &Ui) {
         ui.run(work, move |ui, app, contact| match saf0o_core::ens::is_name(&address) {
             // Show the address that was found, so the user can check it.
             true => app.set_contact(contact),
-            false => ui.go(app, app.get_contact_back()),
+            false => back_from_contact(ui, app),
         });
     });
     on!(on_remove_contact, |ui, app, id| {
         if let Ok(address) = id.parse() {
             ui.wallet.remove_contact(address);
         }
-        ui.go(&app, app.get_contact_back());
+        back_from_contact(ui, &app);
     });
-    on!(on_escape, |ui, app| if app.get_page() == Page::Home { ui.hide() } else { ui.go(&app, Page::Home) });
+    on!(on_escape, |ui, app| if app.get_side_open() {
+        app.set_side_open(false);
+    } else if app.get_page() == Page::Home {
+        ui.hide();
+    } else {
+        ui.go(&app, Page::Home);
+    });
+    on!(on_side_changed, |ui, app| ui.place(&app));
+    on!(on_receive, |_ui, app| app.set_receive_code(qr::image(&app.get_account().id)));
+    on!(on_load_gas, |ui, app, index| if app.window().is_visible() {
+        load_gas(ui, &app, index);
+    });
+    let weak = app.as_weak();
+    app.global::<Panels>().on_close(move || {
+        if let Some(app) = weak.upgrade() {
+            app.set_side_open(false);
+        }
+    });
     on!(on_open_review, |ui, app, id| ui.open_review(&app, &id));
     on!(on_link, |_ui, app, url| platform::open_link(&url));
     on!(on_lock, |ui, app| ui.wallet.lock_signers());
@@ -506,7 +567,7 @@ fn connect(app: &App, ui: &Ui) {
         Err(error) => app.set_message(error.message.into()),
     });
     on!(on_next_account, |ui, app, signer| match ui.wallet.add_next_account(&signer) {
-        Ok(()) => ui.go(&app, Page::Home),
+        Ok(()) => ui.finish(&app, Page::Home),
         Err(error) => app.set_message(error.message.into()),
     });
     on!(on_downgrade, |ui, app, chain| {
@@ -552,7 +613,7 @@ fn connect(app: &App, ui: &Ui) {
         let kind = if app.get_device() == "Ledger" { hardware::Kind::Ledger } else { hardware::Kind::Trezor };
         let Ok(address) = account.address.parse() else { return };
         ui.wallet.add_hardware_account(kind, &account.path, address);
-        ui.go(&app, Page::Home);
+        ui.finish(&app, Page::Home);
     });
     on!(on_show_on_device, |ui, app| {
         let Ok(address) = app.get_managed().id.parse() else { return };
@@ -582,7 +643,7 @@ fn connect(app: &App, ui: &Ui) {
     ));
     on!(on_import_keystore, |ui, app, file, old, password, name| ui.compute(
         move |wallet| wallet.import_secret(Secret::from_keystore(&file, &old).map_err(failed)?, &password, &name),
-        |ui, app, ()| ui.go(app, Page::Home),
+        |ui, app, ()| ui.finish(app, Page::Home),
     ));
     on!(on_contact_files, |ui, app, save| ui.compute(
         move |wallet| {
@@ -648,18 +709,18 @@ fn connect(app: &App, ui: &Ui) {
             let secret = Secret::from_phrase(&words).ok_or_else(|| failed("This is not a valid recovery phrase"))?;
             wallet.import_secret(secret, &password, &name)
         },
-        |ui, app, ()| ui.go(app, Page::Home),
+        |ui, app, ()| ui.finish(app, Page::Home),
     ));
     on!(on_import_key, |ui, app, key, password, name| ui.compute(
         move |wallet| {
             let secret = Secret::from_private_key(&key).ok_or_else(|| failed("This is not a valid private key"))?;
             wallet.import_secret(secret, &password, &name)
         },
-        |ui, app, ()| ui.go(app, Page::Home),
+        |ui, app, ()| ui.finish(app, Page::Home),
     ));
     on!(on_watch, |ui, app, address, name| {
         let (wallet, found) = (ui.wallet.clone(), ui.find_address(&address));
-        ui.run(async move { wallet.watch_account(&found.await?, &name) }, |ui, app, ()| ui.go(app, Page::Home));
+        ui.run(async move { wallet.watch_account(&found.await?, &name) }, |ui, app, ()| ui.finish(app, Page::Home));
     });
 
     on!(on_send, |ui, app, key| {
@@ -1173,7 +1234,9 @@ async fn follow(ui: Ui) {
                 // Do not take the screen away from a review that is open already.
                 let open = app.get_page() == Page::Review && app.window().is_visible();
                 if !open {
-                    shared.open_review(&app, &request.id);
+                    // Not `open_review`: the user can be in the middle of a form beside it.
+                    app.set_review(Review { id: request.id.as_str().into(), ..Review::default() });
+                    shared.go(&app, Page::Review);
                 }
                 shared.show();
             } else if summoned {
@@ -1209,13 +1272,9 @@ fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path
     let shared = ui.clone();
     tray.on_lock(move || shared.wallet.lock_signers());
     let shared = ui.clone();
-    tray.on_quit(move || {
-        shared.wallet.lock_signers();
-        if let Err(error) = shared.wallet.save() {
-            log::error!("could not save the profile: {error}");
-        }
-        let _ = slint::quit_event_loop();
-    });
+    tray.on_quit(move || shared.quit());
+    let shared = ui.clone();
+    app.on_quit(move || shared.quit());
     if !ui.use_shortcut() {
         add_notice(app, "Another app uses the wallet's keyboard shortcut. Choose another one in Settings.");
     }
@@ -1250,6 +1309,40 @@ async fn show_gas(wallet: Arc<Wallet>, tray: slint::Weak<Tray>) {
         }
         tokio::time::sleep(Duration::from_secs(15)).await;
     }
+}
+
+/// Shows what a transaction on a network of the list costs now.
+fn load_gas(ui: &Ui, app: &App, index: i32) {
+    let Some(chain) = ui.chain_at(index) else { return };
+    let item = ui.wallet.read(|main| GasItem {
+        network: main.chain(chain).map(|chain| chain.name.as_str().into()).unwrap_or_default(),
+        color: view::chain_color(main, chain),
+        link: main
+            .chain(chain)
+            .filter(|chain| !chain.explorer.is_empty())
+            .map(|found| slint::format!("{}/address/{}", found.explorer.trim_end_matches('/'), app.get_account().id))
+            .unwrap_or_default(),
+        ..GasItem::default()
+    });
+    // Keep the old price until the new one is there, unless it belongs to another network.
+    if app.get_gas().network != item.network {
+        app.set_gas(item.clone());
+    }
+    let (wallet, weak) = (ui.wallet.clone(), ui.app.clone());
+    ui.runtime.spawn(async move {
+        let Ok(fees) = wallet.chains.fees(chain).await else { return };
+        let _ = weak.upgrade_in_event_loop(move |app| {
+            if app.get_gas_network() == index {
+                let text = |fee: U256| view::amount(fee, 9, 4).into();
+                app.set_gas(GasItem {
+                    price: text(fees.max),
+                    base: fees.priority.map(|tip| text(fees.max.saturating_sub(tip))).unwrap_or_default(),
+                    tip: fees.priority.map(text).unwrap_or_default(),
+                    ..item
+                });
+            }
+        });
+    });
 }
 
 /// Whole gwei, and one digit more below ten.
@@ -1493,8 +1586,19 @@ mod pictures {
             ui.wallet.update(|main| main.seen = vec![received.clone(), swapped]);
             // Let the panel react to the requests above first.
             tokio::time::sleep(Duration::from_millis(500)).await;
+            // As on Windows: room for both panels.
+            step(
+                "start",
+                Box::new(|_, app| {
+                    app.set_panel(true);
+                    app.window().set_size(PhysicalSize::new(2 * WIDTH as u32, HEIGHT as u32));
+                }),
+            )
+            .await;
             for (name, page) in [
                 ("home", Page::Home),
+                ("balances", Page::Balances),
+                ("control", Page::Control),
                 ("accounts", Page::Accounts),
                 ("add", Page::Add),
                 ("activity", Page::Activity),
@@ -1605,7 +1709,16 @@ mod pictures {
                 }),
             )
             .await;
+            step(
+                "home-hidden",
+                Box::new(|ui, app| {
+                    app.global::<Panels>().set_private(true);
+                    ui.go(app, Page::Home);
+                }),
+            )
+            .await;
             step("settings-normal", Box::new(|_, app| app.invoke_set_scale(0))).await;
+            step("closed", Box::new(|_, app| app.set_side_open(false))).await;
             for (name, id) in [
                 ("review-send", sent),
                 ("review-approval", allowed),

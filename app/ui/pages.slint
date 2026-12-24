@@ -1,13 +1,14 @@
 import { ListView, ScrollView, ComboBox } from "std-widgets.slint";
-import { Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
+import { Panels, Glyph, Icon, IconButton, LinkRow, Heading, Backdrop, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
-export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device }
+export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device, control, balances }
 export enum DevicePrompt { none, confirm, pin, passphrase }
 export struct DeviceAccount { path: string, address: string, short: string, known: bool }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
 export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
-export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string }
+export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color }
+export struct GasItem { network: string, price: string, base: string, tip: string, link: string, color: color }
 export struct RequestItem { id: string, title: string, origin: string }
 export struct Line { label: string, value: string, mono: bool }
 export struct Change { asset: string, amount: string, incoming: bool }
@@ -45,57 +46,212 @@ export struct Settings {
     etherscan: bool, metasleuth: bool, etherscan-key: bool, alchemy-key: bool, drpc-key: bool,
 }
 
-component Tabs inherits Rectangle {
+/// The main pages of the control panel.
+component Nav inherits HorizontalLayout {
     in property <Page> page;
     callback go(Page);
-    height: 56px; background: Theme.footer;
-    Divider { y: 0; }
-    HorizontalLayout {
-        for tab in [{ name: "Assets", page: Page.home }, { name: "Activity", page: Page.activity }, { name: "Apps", page: Page.apps }, { name: "Settings", page: Page.settings }]: Pressable {
-            label: tab.name; horizontal-stretch: 1;
-            accessible-role: AccessibleRole.tab;
-            accessible-item-selected: tab.page == root.page;
-            background: self.hovered ? Theme.hover : transparent;
-            border-width: self.focused ? 2px : 0; border-color: Theme.focus;
-            clicked => { root.go(tab.page); }
-            Label {
-                text: tab.name; horizontal-alignment: center; accessible-role: none;
-                color: tab.page == root.page ? Theme.text : Theme.muted; font-weight: tab.page == root.page ? 600 : 400;
+    padding: 12px; padding-bottom: 8px; spacing: 4px;
+    for tab in [{ name: "Home", page: Page.control }, { name: "Accounts", page: Page.accounts }, { name: "Networks", page: Page.networks }, { name: "Apps", page: Page.apps }, { name: "Settings", page: Page.settings }]: Pressable {
+        label: tab.name; horizontal-stretch: 1; height: 36px; border-radius: 6px;
+        accessible-role: AccessibleRole.tab;
+        accessible-item-selected: tab.page == root.page;
+        background: tab.page == root.page ? Theme.selected : self.hovered ? Theme.hover : transparent;
+        border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : tab.page == root.page ? Theme.accent : Theme.border;
+        clicked => { root.go(tab.page); }
+        Label { text: tab.name; horizontal-alignment: center; accessible-role: none; }
+    }
+}
+
+/// The start page of the control panel.
+export component ControlPage inherits VerticalLayout {
+    in property <bool> unlocked;
+    callback go(Page);
+    callback link(string);
+    callback lock();
+    callback quit();
+    Header { title: "Control"; back: false; }
+    Nav { page: Page.control; go(page) => { root.go(page); } }
+    VerticalLayout {
+        padding: 12px; padding-top: 0; spacing: 12px; alignment: start;
+        Card {
+            VerticalLayout {
+                padding: 8px; spacing: 2px;
+                HorizontalLayout { padding: 6px; Heading { text: "MORE TOOLS"; } }
+                LinkRow { glyph: Glyph.contacts; text: "Contacts"; clicked => { root.go(Page.contacts); } }
+                LinkRow { glyph: Glyph.tokens; text: "Tokens"; clicked => { root.go(Page.token); } }
+                LinkRow { glyph: Glyph.search; text: "Read-only inspector"; clicked => { root.go(Page.inspect); } }
+                LinkRow { glyph: Glyph.file; text: "Contracts"; clicked => { root.go(Page.deploy); } }
+                LinkRow { glyph: Glyph.lock; text: "Backup and restore"; clicked => { root.go(Page.backup); } }
             }
-            Rectangle { y: 0; height: 2px; background: tab.page == root.page ? Theme.accent : transparent; }
+        }
+        HorizontalLayout {
+            spacing: 6px;
+            Action { small: true; horizontal-stretch: 1; text: "Report an issue"; clicked => { root.link("https://github.com/NgoKimPhu/saf0o/issues"); } }
+            Action { small: true; horizontal-stretch: 1; text: "Add account"; clicked => { root.go(Page.add); } }
+            Action { small: true; horizontal-stretch: 1; text: "Quit Saf0o"; ink: Theme.danger; clicked => { root.quit(); } }
+        }
+        if unlocked: Action { small: true; text: "Lock accounts"; clicked => { root.lock(); } }
+    }
+    Rectangle { vertical-stretch: 1; }
+}
+
+component AccountRow inherits Pressable {
+    in property <AccountItem> account;
+    /// Room for a button at the right.
+    in property <length> room;
+    label: account.name + ", " + account.kind + ", " + account.total;
+    height: 60px; border-radius: 8px;
+    border-width: self.focused ? 2px : 1px;
+    border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
+    background: account.selected ? Theme.selected : self.hovered ? #171a20 : #0c0e14;
+    HorizontalLayout {
+        padding: 10px; padding-left: 12px; padding-right: 12px + room; spacing: 12px;
+        VerticalLayout {
+            horizontal-stretch: 1; spacing: 2px; alignment: center;
+            Label { text: account.name; font-weight: 600; overflow: elide; accessible-role: none; }
+            Mono { text: account.address; font-size: 12px; color: Theme.muted; accessible-role: none; }
+        }
+        VerticalLayout {
+            spacing: 2px; alignment: center;
+            Mono { text: Panels.private ? "$****" : account.total; horizontal-alignment: right; accessible-role: none; }
+            Muted { text: account.kind; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
         }
     }
 }
 
-component AccountHeader inherits Pressable {
-    in property <AccountItem> account;
-    label: "Switch account. " + account.name;
-    enabled: account.id != "";
-    height: 72px;
+component AssetRow inherits Pressable {
+    in property <AssetItem> asset;
+    height: 58px; label: asset.symbol + " on " + asset.network + ", " + asset.amount + ", " + asset.usd;
+    border-radius: 6px;
     background: self.hovered ? Theme.hover : transparent;
     border-width: self.focused ? 2px : 0; border-color: Theme.focus;
     HorizontalLayout {
-        padding-left: 16px; padding-right: 16px; spacing: 12px;
-        VerticalLayout { alignment: center; Image { source: @image-url("../assets/icon.png"); width: 28px; height: 28px; accessible-role: none; } }
+        padding-left: 8px; padding-right: 8px; spacing: 12px;
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: 30px; height: 30px;
+                Rectangle { x: 0; y: 0; width: 26px; height: 26px; border-radius: 13px; background: #1a2029; Label { text: asset.letter; font-size: 13px; font-weight: 600; horizontal-alignment: center; accessible-role: none; } }
+                Rectangle { x: 19px; y: 18px; width: 9px; height: 9px; border-radius: 4.5px; background: asset.color; border-width: 1px; border-color: Theme.bg; }
+            }
+        }
         VerticalLayout {
             alignment: center; spacing: 2px; horizontal-stretch: 1;
-            Label { text: account.name; font-size: 16px; font-weight: 600; overflow: elide; accessible-role: none; }
-            Mono { text: account.address; color: Theme.muted; font-size: 12px; accessible-role: none; }
+            Label { text: asset.name; overflow: elide; accessible-role: none; }
+            Mono { text: asset.network; color: Theme.muted; font-size: 12px; overflow: elide; accessible-role: none; }
         }
-        if account.id != "": Muted { text: account.kind + "  ›"; accessible-role: none; }
+        VerticalLayout {
+            alignment: center; spacing: 2px;
+            HorizontalLayout {
+                spacing: 6px; alignment: end;
+                Mono { text: asset.symbol; color: Theme.muted; font-size: 12px; accessible-role: none; }
+                Mono { text: Panels.private ? "****" : asset.amount; font-weight: 600; accessible-role: none; }
+            }
+            Mono { text: Panels.private ? "$****" : asset.usd == "" ? "–" : asset.usd; color: Theme.text-2; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
+        }
+    }
+}
+
+export component BalancesPage inherits VerticalLayout {
+    in property <AccountItem> account;
+    in property <[AssetItem]> assets;
+    callback go(Page);
+    callback send(string);
+    Header { title: "Balances"; closable: false; back-clicked => { root.go(Page.home); } }
+    ListView {
+        vertical-stretch: 1;
+        for asset in assets: HorizontalLayout { padding-left: 8px; padding-right: 8px; AssetRow { asset: asset; enabled: account.can-sign; clicked => { root.send(asset.key); } } }
+    }
+}
+
+component AccountBar inherits Rectangle {
+    in property <AccountItem> account;
+    in property <bool> left;
+    in-out property <bool> choosing;
+    in-out property <bool> side-open;
+    callback copy();
+    height: 64px;
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 2px;
+        if !left: VerticalLayout { alignment: center; IconButton { glyph: side-open ? Glyph.panel-split : Glyph.panel-single; label: side-open ? "Close the control panel" : "Open the control panel"; clicked => { side-open = !side-open; } } }
+        VerticalLayout {
+            alignment: center; horizontal-stretch: 1;
+            Pressable {
+                label: account.id == "" ? "Saf0o" : "Switch account. " + account.name; enabled: account.id != "";
+                height: 48px; border-radius: 6px;
+                background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+                clicked => { choosing = !choosing; }
+                HorizontalLayout {
+                    padding-left: 6px; padding-right: 6px; spacing: 8px;
+                    VerticalLayout { alignment: center; Image { source: @image-url("../assets/icon.png"); width: 26px; height: 26px; accessible-role: none; } }
+                    VerticalLayout {
+                        alignment: center; spacing: 1px; horizontal-stretch: 1;
+                        Label { text: account.id == "" ? "Saf0o" : account.name; font-weight: 600; overflow: elide; accessible-role: none; }
+                        if account.id != "": Mono { text: account.address; color: Theme.muted; font-size: 12px; accessible-role: none; }
+                    }
+                    if account.id != "": VerticalLayout { alignment: center; Icon { glyph: choosing ? Glyph.chevron-up : Glyph.chevron-down; size: 16px; } }
+                }
+            }
+        }
+        if account.id != "": VerticalLayout { alignment: center; IconButton { glyph: Glyph.eye; ink: Panels.private ? Theme.accent : Theme.text-2; label: Panels.private ? "Show balances" : "Hide balances"; clicked => { Panels.private = !Panels.private; } } }
+        if account.id != "": VerticalLayout { alignment: center; IconButton { glyph: Glyph.copy; label: "Copy the address"; clicked => { root.copy(); } } }
+        if left: VerticalLayout { alignment: center; IconButton { glyph: side-open ? Glyph.panel-split : Glyph.panel-single; label: side-open ? "Close the control panel" : "Open the control panel"; clicked => { side-open = !side-open; } } }
     }
     Divider { y: parent.height - 1px; }
 }
 
-export component HomePage inherits VerticalLayout {
+component GasCard inherits Card {
+    in property <GasItem> gas;
+    in property <int> networks;
+    in-out property <int> network;
+    callback load(int);
+    callback link(string);
+    property <bool> details;
+    function step(by: int) { network = mod(network + by + networks, networks); load(network); }
+    init => { if (networks > 0) { load(min(network, networks - 1)); } }
+    Timer { interval: 15s; running: networks > 0; triggered => { load(network); } }
+    VerticalLayout {
+        padding: 6px; padding-left: 14px;
+        HorizontalLayout {
+            spacing: 6px;
+            Heading { text: "GAS"; }
+            Label { text: gas.network; font-size: 13px; horizontal-stretch: 1; overflow: elide; min-width: 40px; }
+            VerticalLayout { alignment: center; Rectangle { width: 8px; height: 8px; border-radius: 4px; background: gas.color; } }
+            Mono { text: gas.price == "" ? "–" : gas.price + " gwei"; }
+            VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: Glyph.chevron-left; label: "Previous network"; enabled: networks > 1; clicked => { step(-1); } } }
+            VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: Glyph.chevron-right; label: "Next network"; enabled: networks > 1; clicked => { step(1); } } }
+            VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: Glyph.external; label: "Show the account in the explorer"; enabled: gas.link != ""; clicked => { root.link(gas.link); } } }
+            VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: details ? Glyph.chevron-up : Glyph.chevron-down; label: details ? "Hide gas details" : "Show gas details"; clicked => { details = !details; } } }
+        }
+        if details: HorizontalLayout {
+            padding-top: 6px; padding-bottom: 8px; padding-right: 8px;
+            for item in [{ name: "Base fee", value: gas.base }, { name: "Tip", value: gas.tip }, { name: "In total", value: gas.price }]: VerticalLayout {
+                horizontal-stretch: 1; spacing: 2px;
+                Mono { text: item.value == "" ? "–" : item.value + " gwei"; horizontal-alignment: center; }
+                Muted { text: item.name; font-size: 12px; horizontal-alignment: center; }
+            }
+        }
+    }
+}
+
+export component HomePage inherits Rectangle {
     in property <AccountItem> account;
+    in property <[AccountItem]> accounts;
     in property <[AssetItem]> assets;
     in property <[RequestItem]> requests;
+    in property <[ActivityItem]> activity;
+    in property <[AppItem]> apps;
     in property <bool> unlocked;
     in-out property <string> notice;
     in property <string> update;
     in property <bool> busy;
     in property <string> message;
+    in-out property <bool> side-open;
+    in property <bool> left;
+    in property <GasItem> gas;
+    in-out property <int> gas-network;
+    in property <int> networks;
+    in property <image> code;
     callback install();
     callback skip();
     callback go(Page);
@@ -103,66 +259,159 @@ export component HomePage inherits VerticalLayout {
     callback send(string);
     callback copy();
     callback lock();
-    AccountHeader { account: account; clicked => { root.go(Page.accounts); } }
+    callback load-gas(int);
+    callback link(string);
+    callback receive();
+    callback open-record(string);
+    callback revoke(string);
+    callback select(string);
+    callback manage();
+    property <bool> choosing;
+    property <bool> receiving;
     VerticalLayout {
-        padding: 16px; spacing: 14px;
-        Label { text: account.total; font-size: 32px; font-weight: 600; height: 40px; }
-        if account.id == "": Action { text: "Add an account"; primary: true; clicked => { root.go(Page.add); } }
-        if account.id != "": HorizontalLayout {
-            spacing: 10px;
-            Action { text: "Send"; primary: true; enabled: account.can-sign; horizontal-stretch: 1; clicked => { root.send(""); } }
-            Action { text: "Copy address"; horizontal-stretch: 1; clicked => { root.copy(); } }
-            if unlocked: Action { text: "Lock"; horizontal-stretch: 0; clicked => { root.lock(); } }
-        }
-        if update != "": Notice { text: message != "" ? message : "Version " + update + " is ready. The wallet starts again to install it, and your accounts lock."; ink: message != "" ? Theme.danger : Theme.text; }
-        if update != "": HorizontalLayout {
-            spacing: 10px;
-            Action { small: true; text: busy ? "Installing…" : "Install"; enabled: !busy; horizontal-stretch: 1; clicked => { root.install(); } }
-            Action { small: true; text: "Skip this version"; enabled: !busy; horizontal-stretch: 1; clicked => { root.skip(); } }
-        }
-        if notice != "": Notice { text: notice; ink: Theme.danger; }
-        if notice != "": Action { small: true; text: "Close this message"; clicked => { notice = ""; } }
-        for request in requests: Pressable {
-            label: "Review: " + request.title; height: 58px; border-radius: 8px;
-            background: Theme.selected; border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : Theme.accent;
-            clicked => { root.open(request.id); }
-            HorizontalLayout {
-                padding-left: 14px; padding-right: 14px;
-                VerticalLayout {
-                    alignment: center; spacing: 2px; horizontal-stretch: 1;
-                    Label { text: request.title; font-weight: 600; overflow: elide; accessible-role: none; }
-                    Muted { text: request.origin; overflow: elide; accessible-role: none; }
+        AccountBar { account: account; left: left; choosing <=> root.choosing; side-open <=> root.side-open; copy => { root.copy(); } }
+        ScrollView {
+            vertical-stretch: 1;
+            VerticalLayout {
+                padding: 8px; spacing: 12px; alignment: start;
+                Card {
+                    background: @linear-gradient(160deg, #0a0c12 0%, #0b2a23 60%, #0a0f14 100%);
+                    VerticalLayout {
+                        padding: 14px; spacing: 10px;
+                        Heading { text: "PORTFOLIO BALANCE"; }
+                        Text { text: account.id == "" ? "–" : Panels.private ? "$****" : account.total; color: Theme.text; font-family: Theme.mono; font-size: 38px; height: 48px; vertical-alignment: center; overflow: elide; }
+                        if account.id == "": Action { text: "Add an account"; primary: true; clicked => { root.go(Page.add); } }
+                        if account.id != "": HorizontalLayout {
+                            spacing: 6px; alignment: start;
+                            for item in [{ name: "Receive", glyph: Glyph.qr, main: false }, { name: "Send", glyph: Glyph.send, main: true }]: Pressable {
+                                label: item.name; enabled: !item.main || account.can-sign; width: 108px; height: 44px; border-radius: 6px;
+                                border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : item.main && self.enabled ? Theme.accent-hover : Theme.border;
+                                background: item.main && self.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : (self.hovered ? #1a2029 : #12161d);
+                                clicked => { if (item.main) { root.send(""); } else { root.receive(); receiving = true; } }
+                                HorizontalLayout {
+                                    alignment: center; spacing: 8px;
+                                    VerticalLayout { alignment: center; Icon { glyph: item.glyph; size: 16px; ink: !item.main ? Theme.text : account.can-sign ? Theme.inverse : #5b656d; } }
+                                    Label { text: item.name; font-weight: 600; color: !item.main ? Theme.text : account.can-sign ? Theme.inverse : #5b656d; accessible-role: none; }
+                                }
+                            }
+                        }
+                    }
                 }
-                Label { text: "Review ›"; color: Theme.focus; accessible-role: none; }
+                if update != "": Notice { text: message != "" ? message : "Version " + update + " is ready. The wallet starts again to install it, and your accounts lock."; ink: message != "" ? Theme.danger : Theme.text; }
+                if update != "": HorizontalLayout {
+                    spacing: 10px;
+                    Action { small: true; text: busy ? "Installing…" : "Install"; enabled: !busy; horizontal-stretch: 1; clicked => { root.install(); } }
+                    Action { small: true; text: "Skip this version"; enabled: !busy; horizontal-stretch: 1; clicked => { root.skip(); } }
+                }
+                if notice != "": Notice { text: notice; ink: Theme.danger; }
+                if notice != "": Action { small: true; text: "Close this message"; clicked => { notice = ""; } }
+                if account.id != "": LinkRow { icon: false; text: "Approvals"; clicked => { root.go(Page.approvals); } }
+                if requests.length > 0: Card {
+                    border-color: Theme.accent;
+                    VerticalLayout {
+                        padding: 8px; spacing: 6px;
+                        HorizontalLayout { padding: 6px; Heading { text: "REQUESTS"; horizontal-stretch: 1; } Muted { text: requests.length + " pending"; } }
+                        for request in requests: Pressable {
+                            label: "Review: " + request.title; height: 54px; border-radius: 8px;
+                            background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : Theme.border;
+                            clicked => { root.open(request.id); }
+                            HorizontalLayout {
+                                padding-left: 10px; padding-right: 10px;
+                                VerticalLayout {
+                                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                                    Label { text: request.title; font-weight: 600; overflow: elide; accessible-role: none; }
+                                    Mono { text: request.origin; font-size: 12px; color: Theme.muted; overflow: elide; accessible-role: none; }
+                                }
+                                Label { text: "Review →"; color: Theme.accent-hover; font-weight: 600; accessible-role: none; }
+                            }
+                        }
+                    }
+                }
+                if account.id != "" && networks > 0: GasCard { gas: gas; networks: networks; network <=> root.gas-network; load(i) => { root.load-gas(i); } link(url) => { root.link(url); } }
+                if account.id != "": Card {
+                    VerticalLayout {
+                        padding: 8px; spacing: 2px;
+                        HorizontalLayout { padding: 6px; Heading { text: "BALANCES"; } }
+                        if assets.length == 0: HorizontalLayout { padding: 6px; Muted { text: "No assets on the enabled networks yet"; } }
+                        for i in min(6, assets.length): AssetRow { asset: assets[i]; enabled: account.can-sign; clicked => { root.send(assets[i].key); } }
+                        if assets.length > 6: LinkRow { icon: false; text: "View all balances"; detail: assets.length; clicked => { root.go(Page.balances); } }
+                    }
+                }
+                if account.id != "": Card {
+                    VerticalLayout {
+                        padding: 8px; spacing: 2px;
+                        HorizontalLayout { padding: 6px; Heading { text: "ACTIVITY"; } }
+                        if activity.length == 0: HorizontalLayout { padding: 6px; Muted { text: "Nothing here yet"; } }
+                        for i in min(4, activity.length): Pressable {
+                            property <ActivityItem> item: activity[i];
+                            height: 54px; border-radius: 6px; label: item.title + ", " + item.state;
+                            background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+                            clicked => { if (item.details) { root.open-record(item.id); } else { root.go(Page.activity); } }
+                            HorizontalLayout {
+                                padding-left: 8px; padding-right: 8px; spacing: 10px;
+                                VerticalLayout {
+                                    alignment: center; spacing: 2px; horizontal-stretch: 1;
+                                    Label { text: item.title; overflow: elide; accessible-role: none; }
+                                    Mono { text: item.detail; font-size: 12px; color: Theme.muted; overflow: elide; accessible-role: none; }
+                                }
+                                Label { text: item.state; font-size: 13px; color: item.tone == 1 ? Theme.success : item.tone == 2 ? Theme.danger : Theme.warning; accessible-role: none; }
+                            }
+                        }
+                        if activity.length > 0: LinkRow { icon: false; text: "View all activity"; clicked => { root.go(Page.activity); } }
+                    }
+                }
+                if apps.length > 0: Card {
+                    VerticalLayout {
+                        padding: 8px; spacing: 2px;
+                        HorizontalLayout { padding: 6px; Heading { text: "APPS WITH ACCESS"; } }
+                        for app in apps: HorizontalLayout {
+                            height: app.blocked ? 0px : 44px; padding-left: 8px; padding-right: 8px; spacing: 10px;
+                            if !app.blocked: VerticalLayout { alignment: center; Icon { glyph: Glyph.app; } }
+                            if !app.blocked: Label { text: app.name; horizontal-stretch: 1; overflow: elide; }
+                            if !app.blocked: VerticalLayout { alignment: center; Action { small: true; text: "Revoke"; label: "Revoke " + app.name; clicked => { root.revoke(app.id); } } }
+                        }
+                    }
+                }
+                if account.id != "": Card {
+                    HorizontalLayout {
+                        padding: 8px; padding-left: 14px; spacing: 10px;
+                        Muted { text: "Signer"; }
+                        Label { text: account.kind; horizontal-stretch: 1; }
+                        if account.locked: Muted { text: "Locked"; }
+                        if unlocked: VerticalLayout { alignment: center; Action { small: true; text: "Lock"; clicked => { root.lock(); } } }
+                        VerticalLayout { alignment: center; Action { small: true; text: "Manage account"; clicked => { root.manage(); } } }
+                    }
+                }
             }
         }
     }
-    Divider {}
-    if assets.length == 0: VerticalLayout { padding: 24px; Muted { text: account.id == "" ? "This wallet is empty" : "No assets on the enabled networks yet"; horizontal-alignment: center; } Rectangle {} }
-    if assets.length > 0: ListView {
-        vertical-stretch: 1;
-        for asset in assets: Pressable {
-            height: 62px; label: asset.symbol + ", " + asset.amount + ", " + asset.usd;
-            enabled: account.can-sign;
-            background: self.hovered ? Theme.hover : transparent;
-            border-width: self.focused ? 2px : 0; border-color: Theme.focus;
-            clicked => { root.send(asset.key); }
-            HorizontalLayout {
-                padding-left: 16px; padding-right: 16px; spacing: 12px;
-                VerticalLayout {
-                    alignment: center; spacing: 2px; horizontal-stretch: 1;
-                    Label { text: asset.symbol; font-weight: 600; overflow: elide; accessible-role: none; }
-                    Muted { text: asset.detail; overflow: elide; accessible-role: none; }
-                }
-                VerticalLayout {
-                    alignment: center; spacing: 2px;
-                    Mono { text: asset.usd; font-size: 14px; horizontal-alignment: right; accessible-role: none; }
-                    Mono { text: asset.amount; color: Theme.muted; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
-                }
+    // The list of accounts, under the bar.
+    if choosing: Backdrop {
+        y: 64px; height: root.height - 64px; width: 100%;
+        TouchArea {}
+        VerticalLayout {
+            ListView {
+                vertical-stretch: 1;
+                for item in accounts: HorizontalLayout { padding: 8px; padding-bottom: 0; AccountRow { account: item; clicked => { choosing = false; root.select(item.id); } } }
+            }
+            HorizontalLayout { padding: 8px; Action { text: "Add account"; primary: true; horizontal-stretch: 1; clicked => { choosing = false; root.go(Page.add); } } }
+        }
+    }
+    if receiving: Rectangle {
+        background: #000000b0;
+        TouchArea { clicked => { receiving = false; } }
+        Card {
+            background: Theme.footer; width: 300px; height: receive-content.preferred-height;
+            TouchArea {}
+            receive-content := VerticalLayout {
+                padding: 20px; spacing: 14px;
+                Label { text: "Receive assets"; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
+                HorizontalLayout { alignment: center; Image { source: code; width: 185px; height: 185px; image-rendering: pixelated; accessible-role: image; accessible-label: "QR code of the address"; } }
+                Text { text: account.id; color: Theme.text; font-family: Theme.mono; font-size: 13px; wrap: char-wrap; horizontal-alignment: center; min-width: 0px; }
+                Action { text: "Copy address"; clicked => { root.copy(); receiving = false; } }
             }
         }
     }
-    Tabs { page: Page.home; go(page) => { root.go(page); } }
 }
 
 export component AccountsPage inherits VerticalLayout {
@@ -170,33 +419,19 @@ export component AccountsPage inherits VerticalLayout {
     callback go(Page);
     callback select(string);
     callback manage(AccountItem);
-    Header { title: "Accounts"; back-clicked => { root.go(Page.home); } Action { small: true; y: 13px; text: "Add"; clicked => { root.go(Page.add); } } }
+    Header { title: "Accounts"; back-clicked => { root.go(Page.control); } VerticalLayout { alignment: center; Action { small: true; text: "Add"; clicked => { root.go(Page.add); } } } }
+    Nav { page: Page.accounts; go(page) => { root.go(page); } }
     ListView {
         vertical-stretch: 1;
-        for account in accounts: Rectangle {
-            height: 72px;
-            row := Pressable {
-                x: 16px; y: 8px; width: parent.width - 32px; height: 64px; border-radius: 8px;
-                label: account.name + ", " + account.kind + ", " + account.total;
-                border-width: self.focused ? 2px : 1px;
-                border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
-                background: account.selected ? Theme.selected : self.hovered ? #171a20 : Theme.card;
-                clicked => { root.select(account.id); }
-                HorizontalLayout {
-                    padding: 12px; padding-right: 64px; spacing: 12px;
-                    VerticalLayout {
-                        horizontal-stretch: 1; spacing: 2px; alignment: center;
-                        Label { text: account.name; font-weight: 600; overflow: elide; accessible-role: none; }
-                        Mono { text: account.address; font-size: 12px; color: Theme.muted; accessible-role: none; }
-                    }
-                    VerticalLayout {
-                        spacing: 2px; alignment: center;
-                        Mono { text: account.total; horizontal-alignment: right; accessible-role: none; }
-                        Muted { text: account.kind; font-size: 12px; horizontal-alignment: right; accessible-role: none; }
-                    }
-                }
+        // Accounts that sign come first, so a heading is needed where the group changes.
+        for account[i] in accounts: VerticalLayout {
+            padding-left: 12px; padding-right: 12px; padding-bottom: 8px;
+            if i == 0 || (account.kind == "Watching" && accounts[i - 1].kind != "Watching"): HorizontalLayout { padding: 6px; padding-bottom: 8px; Heading { text: account.kind == "Watching" ? "WATCH ACCOUNTS" : "SIGNING ACCOUNTS"; } }
+            Rectangle {
+                height: 60px;
+                AccountRow { width: 100%; account: account; room: 44px; clicked => { root.select(account.id); } }
+                Action { small: true; x: parent.width - 48px; y: 13px; width: 40px; text: "⋯"; label: "Manage " + account.name; clicked => { root.manage(account); } }
             }
-            Action { small: true; x: parent.width - 68px; y: 23px; width: 40px; text: "⋯"; label: "Manage " + account.name; clicked => { root.manage(account); } }
         }
     }
 }
@@ -458,7 +693,7 @@ export component SendPage inherits VerticalLayout {
     callback submit(string, string);
     in property <[PartyItem]> parties;
     callback several();
-    Header { title: "Send"; back-clicked => { root.go(Page.home); } if asset == "": Action { small: true; y: 13px; text: "Several"; clicked => { root.several(); } } }
+    Header { title: "Send"; back-clicked => { root.go(Page.control); } if asset == "": VerticalLayout { alignment: center; Action { small: true; text: "Several"; clicked => { root.several(); } } } }
     if asset == "": ListView {
         vertical-stretch: 1;
         for item in assets: Pressable {
@@ -567,7 +802,7 @@ export component ReviewPage inherits VerticalLayout {
     property <bool> understood;
     property <bool> fees;
     changed review => { if (review.warnings.length == 0) { understood = false; } }
-    Header { title: "Review"; back-clicked => { root.go(Page.home); } }
+    Header { title: "Review"; closable: false; back-clicked => { root.go(Page.home); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -640,14 +875,9 @@ export component ActivityPage inherits VerticalLayout {
     callback open(string);
     callback clear();
     property <bool> sure;
-    Rectangle {
-        height: 60px;
-        HorizontalLayout {
-            padding-left: 20px; padding-right: 20px; spacing: 8px;
-            Label { text: "Activity"; font-size: 17px; font-weight: 600; horizontal-stretch: 1; }
-            if items.length > 0: VerticalLayout { alignment: center; Action { small: true; text: sure ? "Really clear it?" : "Clear"; ink: Theme.danger; clicked => { if (sure) { root.clear(); } sure = !sure; } } }
-        }
-        Divider { y: parent.height - 1px; }
+    Header {
+        title: "Activity"; closable: false; back-clicked => { root.go(Page.home); }
+        if items.length > 0: VerticalLayout { alignment: center; Action { small: true; text: sure ? "Really clear it?" : "Clear"; ink: Theme.danger; clicked => { if (sure) { root.clear(); } sure = !sure; } } }
     }
     VerticalLayout { padding: 14px; padding-left: 20px; padding-right: 20px; Choice { options: ["All", "Transactions", "Signatures", "Apps"]; current: root.filter; chosen(i) => { root.filter = i; root.filtered(); } } }
     if message != "": VerticalLayout { padding: 16px; Notice { text: message; ink: Theme.danger; } }
@@ -692,14 +922,13 @@ export component ActivityPage inherits VerticalLayout {
             Divider { y: parent.height - 1px; }
         }
     }
-    Tabs { page: Page.activity; go(page) => { root.go(page); } }
 }
 
 export component RecordPage inherits VerticalLayout {
     in property <[Line]> lines;
     callback go(Page);
     callback copy(string);
-    Header { title: "Transaction"; back-clicked => { root.go(Page.activity); } }
+    Header { title: "Transaction"; closable: false; back-clicked => { root.go(Page.activity); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -721,7 +950,8 @@ export component AppsPage inherits VerticalLayout {
     callback open(AppItem);
     callback unblock(string);
     callback unpair(string);
-    Rectangle { height: 60px; Label { x: 20px; text: "Connected apps"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
+    Header { title: "Connected apps"; back-clicked => { root.go(Page.control); } }
+    Nav { page: Page.apps; go(page) => { root.go(page); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -732,7 +962,6 @@ export component AppsPage inherits VerticalLayout {
                 VerticalLayout { horizontal-stretch: 1; alignment: center; spacing: 2px; Label { text: app.name; overflow: elide; } Muted { text: app.detail; overflow: elide; color: app.blocked ? Theme.danger : Theme.muted; } }
                 VerticalLayout { alignment: center; Action { small: true; text: app.blocked ? "Unblock" : "Open"; clicked => { if (app.blocked) { root.unblock(app.id); } else { root.open(app); } } } }
             }
-            Action { text: "Token approvals of this account"; clicked => { root.go(Page.approvals); } }
             Divider {}
             Label { text: "Browsers and local apps"; font-weight: 600; }
             if companions.length == 0: Paragraph { text: "Install the Saf0o Companion extension in your browser. It asks to pair here."; }
@@ -743,7 +972,6 @@ export component AppsPage inherits VerticalLayout {
             }
         }
     }
-    Tabs { page: Page.apps; go(page) => { root.go(page); } }
 }
 
 export component AppPage inherits VerticalLayout {
@@ -847,7 +1075,7 @@ export component InspectPage inherits VerticalLayout {
     in property <bool> busy;
     callback go(Page);
     callback inspect(string, int, string);
-    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    Header { title: "Read-only inspector"; back-clicked => { root.go(Page.control); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -877,7 +1105,7 @@ export component DeployPage inherits VerticalLayout {
     callback go(Page);
     callback choose();
     callback submit(string, string, string, int);
-    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    Header { title: "Contracts"; back-clicked => { root.go(Page.control); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -912,7 +1140,7 @@ export component PublishPage inherits VerticalLayout {
     property <bool> etherscan;
     property <string> arguments;
     property <bool> understood;
-    Header { title: "Tools"; back-clicked => { root.go(Page.settings); } }
+    Header { title: "Contracts"; back-clicked => { root.go(Page.control); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -948,7 +1176,6 @@ export component PublishPage inherits VerticalLayout {
 
 export component SettingsPage inherits VerticalLayout {
     in property <Settings> settings;
-    in property <string> networks;
     in property <string> version;
     in property <string> message;
     callback go(Page);
@@ -960,53 +1187,73 @@ export component SettingsPage inherits VerticalLayout {
     callback set-shortcut(bool, int, string);
     callback set-key(string, string);
     callback check-update();
-    Rectangle { height: 60px; Label { x: 20px; text: "Settings"; font-size: 17px; font-weight: 600; } Divider { y: parent.height - 1px; } }
+    property <int> part;
+    Header { title: "Settings"; back-clicked => { root.go(Page.control); } }
+    Nav { page: Page.settings; go(page) => { root.go(page); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
-            padding: 20px; spacing: 18px; alignment: start;
+            padding: 12px; padding-top: 4px; spacing: 12px; alignment: start;
+            Choice { options: ["General", "Privacy", "Security", "Advanced"]; current: part; chosen(i) => { part = i; } }
             if message != "": Notice { text: message; ink: Theme.danger; }
-            for link in [{ text: "Contacts", page: Page.contacts }, { text: "Networks: " + networks, page: Page.networks }, { text: "Tokens", page: Page.token }, { text: "Backup and restore", page: Page.backup }, { text: "Tools for developers", page: Page.inspect }]: Action { text: link.text; clicked => { root.go(link.page); } }
-            Divider {}
-            Label { text: "Lock accounts after"; font-weight: 600; }
-            Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: settings.auto-lock; chosen(i) => { root.set-auto-lock(i); } }
-            Paragraph {
-                font-size: 13px; color: settings.auto-lock == 5 ? Theme.warning : Theme.muted;
-                text: settings.auto-lock == 5 ? "Accounts stay unlocked until you lock them or quit, even while the computer sleeps." : "Accounts always lock when the screen locks or the computer sleeps.";
+            if part == 0: Card {
+                height: self.preferred-height;
+                VerticalLayout {
+                    padding: 16px; spacing: 18px; alignment: start;
+                    Toggle { text: "Hide when another window is used"; checked: settings.auto-hide; toggled(on) => { root.set-flag("autohide", on); } }
+                    Toggle { text: "Open on the left side of the screen"; checked: settings.left; toggled(on) => { root.set-left(on); } }
+                    if settings.panel: Toggle { text: "Show at the screen edge"; detail: "Move the mouse to the edge and wait a moment"; checked: settings.reveal; toggled(on) => { root.set-flag("reveal", on); } }
+                    if settings.mac: Toggle { text: "Gas price in the menu bar"; detail: "Ethereum, in gwei"; checked: settings.menubar-gas; toggled(on) => { root.set-flag("menubarGasPrice", on); } }
+                    Toggle { text: "Start when the computer starts"; checked: settings.launch; toggled(on) => { root.set-flag("launch", on); } }
+                    Muted { text: "Size"; }
+                    Choice { options: ["100 %", "125 %", "150 %"]; current: settings.scale; chosen(i) => { root.set-scale(i); } }
+                    if settings.panel: Muted { text: "Transparency"; }
+                    if settings.panel: Choice { options: ["None", "Low", "Middle", "High"]; current: settings.transparency; chosen(i) => { root.set-transparency(i); } }
+                    if settings.panel: Toggle { text: "Keyboard shortcut"; detail: "Shows or hides the wallet from any app"; checked: settings.shortcut; toggled(on) => { root.set-shortcut(on, settings.shortcut-keys, settings.shortcut-key); } }
+                    if settings.panel && settings.shortcut: HorizontalLayout {
+                        spacing: 8px;
+                        keys := ComboBox { horizontal-stretch: 2; model: settings.mac ? ["Command", "Control + Option", "Control + Shift", "Option + Shift", "Control + Option + Shift"] : ["Win", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift", "Ctrl + Alt + Shift"]; current-index: settings.shortcut-keys; accessible-label: "Shortcut modifier keys"; selected => { root.set-shortcut(true, self.current-index, settings.shortcut-key); } }
+                        ComboBox { horizontal-stretch: 1; model: settings.shortcut-choices; current-value: settings.shortcut-key; accessible-label: "Shortcut key"; selected(key) => { root.set-shortcut(true, settings.shortcut-keys, key); } }
+                    }
+                    Toggle { text: "Tell me when a transaction finishes"; checked: settings.notify; toggled(on) => { root.set-flag("transactionNotifications", on); } }
+                }
             }
-            Toggle { text: "Lock accounts when the wallet hides"; checked: settings.close-lock; toggled(on) => { root.set-flag("accountCloseLock", on); } }
-            Divider {}
-            Label { text: "Window"; font-weight: 600; }
-            Toggle { text: "Hide when another window is used"; checked: settings.auto-hide; toggled(on) => { root.set-flag("autohide", on); } }
-            Toggle { text: "Open on the left side of the screen"; checked: settings.left; toggled(on) => { root.set-left(on); } }
-            if settings.panel: Toggle { text: "Show at the screen edge"; detail: "Move the mouse to the edge and wait a moment"; checked: settings.reveal; toggled(on) => { root.set-flag("reveal", on); } }
-            if settings.mac: Toggle { text: "Gas price in the menu bar"; detail: "Ethereum, in gwei"; checked: settings.menubar-gas; toggled(on) => { root.set-flag("menubarGasPrice", on); } }
-            Toggle { text: "Start when the computer starts"; checked: settings.launch; toggled(on) => { root.set-flag("launch", on); } }
-            Muted { text: "Size"; }
-            Choice { options: ["100 %", "125 %", "150 %"]; current: settings.scale; chosen(i) => { root.set-scale(i); } }
-            if settings.panel: Muted { text: "Transparency"; }
-            if settings.panel: Choice { options: ["None", "Low", "Middle", "High"]; current: settings.transparency; chosen(i) => { root.set-transparency(i); } }
-            if settings.panel: Toggle { text: "Keyboard shortcut"; detail: "Shows or hides the wallet from any app"; checked: settings.shortcut; toggled(on) => { root.set-shortcut(on, settings.shortcut-keys, settings.shortcut-key); } }
-            if settings.panel && settings.shortcut: HorizontalLayout {
-                spacing: 8px;
-                keys := ComboBox { horizontal-stretch: 2; model: settings.mac ? ["Command", "Control + Option", "Control + Shift", "Option + Shift", "Control + Option + Shift"] : ["Win", "Ctrl + Alt", "Ctrl + Shift", "Alt + Shift", "Ctrl + Alt + Shift"]; current-index: settings.shortcut-keys; accessible-label: "Shortcut modifier keys"; selected => { root.set-shortcut(true, self.current-index, settings.shortcut-key); } }
-                ComboBox { horizontal-stretch: 1; model: settings.shortcut-choices; current-value: settings.shortcut-key; accessible-label: "Shortcut key"; selected(key) => { root.set-shortcut(true, settings.shortcut-keys, key); } }
+            if part == 1: Card {
+                height: self.preferred-height;
+                VerticalLayout {
+                    padding: 16px; spacing: 18px; alignment: start;
+                    Toggle { text: "Remember recent recipients"; detail: "Turning it off empties the list"; checked: settings.remember; toggled(on) => { root.set-flag("rememberRecentRecipients", on); } }
+                    Label { text: "Address checks"; font-weight: 600; }
+                    Paragraph { font-size: 13px; text: "Each review asks these services about its addresses, so they see which ones you use."; }
+                    Toggle { text: "Labels and risk from MetaSleuth"; detail: "It refuses this app at the moment"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
+                    Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
+                    if settings.etherscan: KeyField { label: "Etherscan API key"; saved: settings.etherscan-key; save(key) => { root.set-key("etherscan", key); } }
+                }
             }
-            Divider {}
-            Label { text: "Privacy and notices"; font-weight: 600; }
-            Toggle { text: "Tell me when a transaction finishes"; checked: settings.notify; toggled(on) => { root.set-flag("transactionNotifications", on); } }
-            Toggle { text: "Remember recent recipients"; detail: "Turning it off empties the list"; checked: settings.remember; toggled(on) => { root.set-flag("rememberRecentRecipients", on); } }
-            Divider {}
-            Label { text: "Address checks"; font-weight: 600; }
-            Paragraph { font-size: 13px; text: "Each review asks these services about its addresses, so they see which ones you use."; }
-            Toggle { text: "Labels and risk from MetaSleuth"; detail: "It refuses this app at the moment"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
-            Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
-            if settings.etherscan: KeyField { label: "Etherscan API key"; saved: settings.etherscan-key; save(key) => { root.set-key("etherscan", key); } }
-            KeyField { label: "dRPC API keys, to preview results"; saved: settings.drpc-key; save(key) => { root.set-key("drpc", key); } }
-            HorizontalLayout { Muted { text: version; horizontal-stretch: 1; vertical-alignment: center; } Action { small: true; text: "Check for updates"; horizontal-stretch: 0; clicked => { root.check-update(); } } }
+            if part == 2: Card {
+                height: self.preferred-height;
+                VerticalLayout {
+                    padding: 16px; spacing: 18px; alignment: start;
+                    Label { text: "Lock accounts after"; font-weight: 600; }
+                    Choice { options: ["Sleep", "5 m", "15 m", "1 h", "4 h", "Never"]; current: settings.auto-lock; chosen(i) => { root.set-auto-lock(i); } }
+                    Paragraph {
+                        font-size: 13px; color: settings.auto-lock == 5 ? Theme.warning : Theme.muted;
+                        text: settings.auto-lock == 5 ? "Accounts stay unlocked until you lock them or quit, even while the computer sleeps." : "Accounts always lock when the screen locks or the computer sleeps.";
+                    }
+                    Toggle { text: "Lock accounts when the wallet hides"; checked: settings.close-lock; toggled(on) => { root.set-flag("accountCloseLock", on); } }
+                    Action { text: "Backup and restore"; clicked => { root.go(Page.backup); } }
+                }
+            }
+            if part == 3: Card {
+                height: self.preferred-height;
+                VerticalLayout {
+                    padding: 16px; spacing: 18px; alignment: start;
+                    KeyField { label: "dRPC API keys, to preview results"; saved: settings.drpc-key; save(key) => { root.set-key("drpc", key); } }
+                    HorizontalLayout { Muted { text: version; horizontal-stretch: 1; vertical-alignment: center; } Action { small: true; text: "Check for updates"; horizontal-stretch: 0; clicked => { root.check-update(); } } }
+                }
+            }
         }
     }
-    Tabs { page: Page.settings; go(page) => { root.go(page); } }
 }
 
 component NetworkFields inherits VerticalLayout {
@@ -1027,7 +1274,8 @@ export component NetworksPage inherits VerticalLayout {
     callback go(Page);
     callback toggled(string, bool);
     callback open(NetworkItem);
-    Header { title: "Networks"; back-clicked => { root.go(Page.settings); } Action { small: true; y: 13px; text: "Add"; clicked => { root.go(Page.new-network); } } }
+    Header { title: "Networks"; back-clicked => { root.go(Page.control); } VerticalLayout { alignment: center; Action { small: true; text: "Add"; clicked => { root.go(Page.new-network); } } } }
+    Nav { page: Page.networks; go(page) => { root.go(page); } }
     ListView {
         vertical-stretch: 1;
         for network in networks: HorizontalLayout {
@@ -1087,7 +1335,7 @@ export component TokenPage inherits VerticalLayout {
     callback find();
     callback add-found();
     callback set-key(string);
-    Header { title: "Tokens"; back-clicked => { root.go(Page.settings); } }
+    Header { title: "Tokens"; back-clicked => { root.go(Page.control); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
@@ -1200,7 +1448,7 @@ export component ContactsPage inherits VerticalLayout {
     in property <[ContactItem]> contacts;
     callback go(Page);
     callback open(ContactItem);
-    Header { title: "Contacts"; back-clicked => { root.go(Page.settings); } Action { small: true; y: 13px; text: "Add"; clicked => { root.open({}); } } }
+    Header { title: "Contacts"; back-clicked => { root.go(Page.control); } Action { small: true; y: 13px; text: "Add"; clicked => { root.open({}); } } }
     if contacts.length == 0: VerticalLayout { padding: 24px; Muted { text: "Give an address a name to see that name in every review"; horizontal-alignment: center; wrap: word-wrap; } Rectangle {} }
     if contacts.length > 0: ListView {
         vertical-stretch: 1;
@@ -1255,7 +1503,7 @@ export component ApprovalsPage inherits VerticalLayout {
     callback refresh();
     callback revoke(string);
     callback clear();
-    Header { title: "Token approvals"; back-clicked => { root.go(Page.apps); } Action { small: true; y: 13px; text: busy ? "Checking…" : "Refresh"; enabled: !busy; clicked => { root.refresh(); } } }
+    Header { title: "Token approvals"; closable: false; back-clicked => { root.go(Page.home); } VerticalLayout { alignment: center; Action { small: true; text: busy ? "Checking…" : "Refresh"; enabled: !busy; clicked => { root.refresh(); } } } }
     if message != "": VerticalLayout { padding: 16px; Notice { text: message; ink: Theme.danger; } }
     if items.length == 0: VerticalLayout { padding: 24px; Muted { text: "No approvals sent with this wallet"; horizontal-alignment: center; } Rectangle {} }
     if items.length > 0: ListView {

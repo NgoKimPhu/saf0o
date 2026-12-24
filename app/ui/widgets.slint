@@ -30,6 +30,55 @@ export component Mono inherits Label { font-family: Theme.mono; font-size: 13px;
 export component Paragraph inherits Text { color: Theme.text-2; font-size: 14px; wrap: word-wrap; }
 export component Divider inherits Rectangle { height: 1px; background: Theme.border; }
 
+export global Panels {
+    /// Closes the control panel.
+    callback close();
+    /// Shows dots in place of balances until the wallet starts again.
+    in-out property <bool> private;
+}
+
+export enum Glyph { add, app, back, chevron-down, chevron-left, chevron-right, chevron-up, close, contacts, copy, details, external, eye, file, lock, next, panel-single, panel-split, qr, search, send, tokens }
+
+// The icons of the Electron app.
+export component Icon inherits Image {
+    in property <Glyph> glyph;
+    in property <color> ink: Theme.text-2;
+    in property <length> size: 18px;
+    width: size; height: size; colorize: ink; accessible-role: none;
+    source: glyph == Glyph.add ? @image-url("../assets/icons/add.svg")
+        : glyph == Glyph.app ? @image-url("../assets/icons/app.svg")
+        : glyph == Glyph.back ? @image-url("../assets/icons/back.svg")
+        : glyph == Glyph.chevron-down ? @image-url("../assets/icons/chevron-down.svg")
+        : glyph == Glyph.chevron-left ? @image-url("../assets/icons/chevron-left.svg")
+        : glyph == Glyph.chevron-right ? @image-url("../assets/icons/chevron-right.svg")
+        : glyph == Glyph.chevron-up ? @image-url("../assets/icons/chevron-up.svg")
+        : glyph == Glyph.close ? @image-url("../assets/icons/close.svg")
+        : glyph == Glyph.contacts ? @image-url("../assets/icons/contacts.svg")
+        : glyph == Glyph.copy ? @image-url("../assets/icons/copy.svg")
+        : glyph == Glyph.details ? @image-url("../assets/icons/details.svg")
+        : glyph == Glyph.external ? @image-url("../assets/icons/external.svg")
+        : glyph == Glyph.eye ? @image-url("../assets/icons/eye.svg")
+        : glyph == Glyph.file ? @image-url("../assets/icons/file.svg")
+        : glyph == Glyph.lock ? @image-url("../assets/icons/lock.svg")
+        : glyph == Glyph.next ? @image-url("../assets/icons/next.svg")
+        : glyph == Glyph.panel-single ? @image-url("../assets/icons/panel-single.svg")
+        : glyph == Glyph.panel-split ? @image-url("../assets/icons/panel-split.svg")
+        : glyph == Glyph.qr ? @image-url("../assets/icons/qr.svg")
+        : glyph == Glyph.search ? @image-url("../assets/icons/search.svg")
+        : glyph == Glyph.send ? @image-url("../assets/icons/send.svg")
+        : @image-url("../assets/icons/tokens.svg");
+}
+
+// The background of a panel: almost black, with a trace of green at the bottom.
+export component Backdrop inherits Rectangle {
+    background: @linear-gradient(200deg, #0c0f17 0%, #07080c 45%, #06120e 100%);
+}
+
+/// A heading inside a card.
+export component Heading inherits Text {
+    color: Theme.muted; font-family: Theme.mono; font-size: 12px; letter-spacing: 1px; vertical-alignment: center;
+}
+
 // Mouse, keyboard and screen reader handling shared by everything the user can press.
 export component Pressable inherits Rectangle {
     in property <string> label;
@@ -55,6 +104,8 @@ export component Pressable inherits Rectangle {
 export component Action inherits Pressable {
     in property <string> text;
     in property <bool> primary;
+    /// One of several choices, and the current one.
+    in property <bool> chosen;
     in property <bool> small;
     in property <color> ink: Theme.text;
     label: root.text;
@@ -62,8 +113,8 @@ export component Action inherits Pressable {
     min-width: caption.preferred-width + (small ? 24px : 32px);
     border-radius: 6px;
     border-width: self.focused ? 2px : 1px;
-    border-color: self.focused ? Theme.focus : primary && root.enabled ? Theme.accent-hover : Theme.border;
-    background: primary && root.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : (self.hovered ? #1a2029 : #12161d);
+    border-color: self.focused ? Theme.focus : (primary || chosen) && root.enabled ? Theme.accent-hover : Theme.border;
+    background: primary && root.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : chosen ? Theme.selected : (self.hovered ? #1a2029 : #12161d);
     caption := Label {
         text: root.text;
         color: !root.enabled ? #5b656d : primary ? Theme.inverse : root.ink;
@@ -74,18 +125,47 @@ export component Action inherits Pressable {
     }
 }
 
+export component IconButton inherits Pressable {
+    in property <Glyph> glyph;
+    in property <color> ink: Theme.text-2;
+    width: 40px; height: 40px; border-radius: 6px;
+    background: self.hovered ? Theme.hover : transparent;
+    border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+    Icon { glyph: root.glyph; ink: root.enabled ? root.ink : #4b545b; }
+}
+
+/// A row that leads to another page.
+export component LinkRow inherits Pressable {
+    in property <string> text;
+    in property <string> detail;
+    in property <bool> icon: true;
+    in property <Glyph> glyph;
+    label: root.text;
+    height: 40px; border-radius: 6px;
+    background: self.hovered ? Theme.hover : transparent;
+    border-width: self.focused ? 2px : 0; border-color: Theme.focus;
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 8px; spacing: 10px;
+        if root.icon: VerticalLayout { alignment: center; Icon { glyph: root.glyph; } }
+        Label { text: root.text; horizontal-stretch: 1; overflow: elide; accessible-role: none; }
+        if root.detail != "": Muted { text: root.detail; accessible-role: none; }
+        VerticalLayout { alignment: center; Icon { glyph: Glyph.chevron-right; size: 16px; ink: Theme.muted; } }
+    }
+}
+
 export component Header inherits Rectangle {
     in property <string> title;
+    /// The pages of the control panel can close it.
+    in property <bool> closable: true;
+    in property <bool> back: true;
     callback back-clicked();
     height: 60px;
     HorizontalLayout {
-        padding-left: 16px; padding-right: 16px; spacing: 12px;
-        VerticalLayout {
-            alignment: center;
-            Action { width: 40px; small: true; text: "←"; label: "Back"; clicked => { root.back-clicked(); } }
-        }
+        padding-left: root.back ? 8px : 16px; padding-right: 8px; spacing: 8px;
+        if root.back: VerticalLayout { alignment: center; IconButton { glyph: Glyph.back; label: "Back"; clicked => { root.back-clicked(); } } }
         Label { text: root.title; font-size: 17px; font-weight: 600; horizontal-stretch: 1; overflow: elide; }
         @children
+        if root.closable: VerticalLayout { alignment: center; IconButton { glyph: Glyph.close; label: "Close the control panel"; clicked => { Panels.close(); } } }
     }
     Divider { y: parent.height - 1px; }
 }
@@ -192,7 +272,7 @@ export component Check inherits Pressable {
 }
 
 export component Card inherits Rectangle {
-    border-width: 1px; border-color: Theme.border; border-radius: 8px; background: Theme.card;
+    border-width: 1px; border-color: Theme.border; border-radius: 10px; background: #0b0d13;
 }
 
 export component Choice inherits HorizontalLayout {
@@ -202,7 +282,7 @@ export component Choice inherits HorizontalLayout {
     spacing: 6px;
     for option[i] in options: Action {
         small: true; horizontal-stretch: 1; min-width: 0;
-        text: option; primary: i == root.current;
+        text: option; chosen: i == root.current;
         clicked => { root.chosen(i); }
     }
 }
