@@ -13,8 +13,9 @@ permissions:
 
 jobs:
   macos:
-    runs-on: macos-15
-    timeout-minutes: 25
+    # The ARM machines (`macos-15`) had no free place on 2026-12-24.
+    runs-on: macos-15-intel
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - run: rustup update stable --no-self-update && rustc --version
