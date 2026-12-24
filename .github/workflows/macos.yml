@@ -1,0 +1,35 @@
+name: macOS build and measurement
+
+# Manual only: macOS minutes count ten times against the quota of a private repo.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup update stable --no-self-update && rustc --version
+      - name: Build both renderers
+        run: |
+          mkdir -p out
+          for renderer in software femtovg; do
+            cargo build --locked --release --no-default-features --features "$renderer"
+            cp target/release/saf0o-native "out/$renderer"
+          done
+          ls -l out
+      - name: Snapshots
+        run: |
+          for page in accounts review; do SPIKE_PAGE=$page SPIKE_SNAPSHOT=out/$page.ppm out/software; done
+      - name: Measure
+        run: scripts/measure-macos.sh 120 out/software out/femtovg | tee out/measure.txt && mv screen.png out/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: macos
+          path: out
+          retention-days: 7

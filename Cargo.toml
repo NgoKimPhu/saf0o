@@ -1,0 +1,24 @@
+[package]
+name = "saf0o-native"
+version = "0.0.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+
+[features]
+default = ["software"]
+software = ["slint/renderer-software", "slint/software-renderer-systemfonts"]
+femtovg = ["slint/renderer-femtovg"]
+
+[dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["std", "compat-1-2", "backend-winit", "accessibility", "system-tray"] }
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
