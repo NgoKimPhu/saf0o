@@ -66,6 +66,10 @@ async fn main() -> std::io::Result<()> {
                     let revoked = wallet.propose_revocation(account.parse().expect("address"), id);
                     json!(runtime.block_on(revoked).map_err(|error| error.message).err())
                 }
+                ["resolve", name] => {
+                    let found = runtime.block_on(wallet.resolve_name(name));
+                    json!(found.map_or_else(|error| error.message, |address| format!("{address:?}").to_lowercase()))
+                }
                 ["downgrade", account] => json!(
                     runtime
                         .block_on(wallet.propose_downgrade(1, account.parse().expect("address")))

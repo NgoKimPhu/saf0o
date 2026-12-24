@@ -102,6 +102,9 @@ pub struct Operation {
     pub balance: Option<U256>,
     #[serde(default)]
     pub tokens: BTreeMap<Address, Token>,
+    /// ENS names of the addresses that receive something.
+    #[serde(default)]
+    pub names: BTreeMap<Address, String>,
     #[serde(default)]
     pub changes: Vec<Change>,
     /// Things the user must confirm before signing.
@@ -149,6 +152,7 @@ impl Operation {
             data_fee: U256::ZERO,
             balance: None,
             tokens: BTreeMap::new(),
+            names: BTreeMap::new(),
             changes: vec![],
             warnings: vec![],
             notes: vec![],
@@ -747,7 +751,14 @@ impl Wallet {
                 warnings.push(format!("{} is not a contract, so the data has no effect", short(to)));
             }
         }
-        for address in recipients::receivers(operation) {
+        let receivers = recipients::receivers(operation);
+        let unnamed = receivers.iter().filter(|address| !operation.names.contains_key(*address));
+        let names = futures_util::future::join_all(
+            unnamed.map(async |address| Some((*address, self.name_of_address(*address).await?))),
+        );
+        let names: Vec<_> = names.await.into_iter().flatten().collect();
+        operation.names.extend(names);
+        for address in receivers {
             match self.read(|main| main.familiar(address, now_ms())) {
                 Familiar::Known => {}
                 Familiar::New => operation.notes.push(format!("You did not use {} before", short(address))),

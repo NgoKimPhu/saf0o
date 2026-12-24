@@ -303,6 +303,24 @@ test('an allowance is listed with its current amount and can be revoked', async 
   assert.match(await wallet.command(`revoke-allowance ${account} ${id}`), /no allowance/)
 })
 
+test('an ENS name counts only when it points back to the address', async () => {
+  chain.ens = { 'friend.eth': OTHER }
+  assert.equal(await wallet.command('resolve Friend.eth'), OTHER)
+  assert.match(await wallet.command('resolve nobody.eth'), /no address/)
+  const names = async () => {
+    request('eth_sendTransaction', [{ to: OTHER, value: '0x1' }])
+    const { operation } = await review()
+    await wallet.command('decline')
+    return operation.names
+  }
+  chain.reverse = { [OTHER]: 'friend.eth' }
+  assert.deepEqual(await names(), { [OTHER]: 'friend.eth' })
+  // Anyone can claim a famous name for an own address.
+  chain.ens['famous.eth'] = TOKEN
+  chain.reverse = { [OTHER]: 'famous.eth' }
+  assert.deepEqual(await names(), {})
+})
+
 test('switching to an unconnected account offers to connect it', async () => {
   await wallet.command(`account ${OTHER}`)
   await until(() => wallet.command('requests'), (list) => list.length === 1)

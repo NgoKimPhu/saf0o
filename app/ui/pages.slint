@@ -277,7 +277,7 @@ export component AddPage inherits VerticalLayout {
             }
             if kind == AddKind.phrase: words := Field { label: "Recovery phrase"; placeholder: "12 to 24 words"; multiline: true; mono: true; text <=> root.phrase; }
             if kind == AddKind.key: Field { label: "Private key"; placeholder: "0x…"; secret: true; mono: true; text <=> root.phrase; }
-            if kind == AddKind.watch: Field { label: "Address"; placeholder: "0x…"; mono: true; text <=> root.phrase; }
+            if kind == AddKind.watch: Field { label: "Address"; placeholder: "0x… or name.eth"; mono: true; text <=> root.phrase; }
             if kind != AddKind.menu: VerticalLayout {
                 spacing: 16px;
                 name := Field { label: "Account name"; placeholder: "Account"; }
@@ -344,7 +344,7 @@ export component SendPage inherits VerticalLayout {
                     VerticalLayout { alignment: center; Action { small: true; text: "Change"; clicked => { root.pick(""); } } }
                 }
             }
-            to := Field { label: "To"; placeholder: "0x… or the name of an account or contact"; }
+            to := Field { label: "To"; placeholder: "0x…, name.eth, account or contact"; }
             if to.text == "" && parties.length > 0: Card {
                 height: min(parties.length, 4) * 52px;
                 ListView {
@@ -685,7 +685,7 @@ export component ContactPage inherits VerticalLayout {
             padding: 20px; spacing: 16px; alignment: start;
             name := Field { label: "Name"; text: contact.name; }
             if contact.known: Mono { text: contact.id; wrap: char-wrap; }
-            address := Field { visible: !contact.known; height: contact.known ? 0 : self.preferred-height; label: "Address"; placeholder: "0x…"; mono: true; text: contact.id; }
+            address := Field { visible: !contact.known; height: contact.known ? 0 : self.preferred-height; label: "Address"; placeholder: "0x… or name.eth"; mono: true; text: contact.id; }
             note := Field { label: "Note"; text: contact.note; }
             Check { text: "I compared the address with another source"; checked <=> root.checked; }
             if message != "": Notice { text: message; ink: Theme.danger; }

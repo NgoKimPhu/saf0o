@@ -130,6 +130,33 @@ impl Ui {
         }
     }
 
+    /// The same, and ENS names. Returns the ENS name too, for the review.
+    fn find_recipient(
+        &self,
+        text: &str,
+    ) -> impl Future<Output = RpcResult<(Address, Option<String>)>> + Send + 'static {
+        let (known, wallet, text) = (self.recipient(text), self.wallet.clone(), text.trim().to_owned());
+        async move {
+            match known {
+                Err(_) if saf0o_core::ens::is_name(&text) => {
+                    wallet.resolve_name(&text).await.map(|address| (address, Some(text.to_lowercase())))
+                }
+                known => known.map(|address| (address, None)),
+            }
+        }
+    }
+
+    /// An address as typed, or the one an ENS name stands for.
+    fn find_address(&self, text: &str) -> impl Future<Output = RpcResult<String>> + Send + 'static {
+        let (wallet, text) = (self.wallet.clone(), text.to_owned());
+        async move {
+            match saf0o_core::ens::is_name(&text) {
+                true => wallet.resolve_name(&text).await.map(|address| address.to_string()),
+                false => Ok(text),
+            }
+        }
+    }
+
     fn show(&self) {
         let Some(app) = self.app.upgrade() else { return };
         view::refresh(&app, &self.wallet);
@@ -260,10 +287,17 @@ fn connect(app: &App, ui: &Ui) {
         ui.go(&app, Page::Contact);
     });
     on!(on_save_contact, |ui, app, address, name, note, checked| {
-        match ui.wallet.save_contact(&address, &name, &note, checked, app.get_contact().known) {
-            Ok(()) => ui.go(&app, app.get_contact_back()),
-            Err(error) => app.set_message(error.message.into()),
-        }
+        let (wallet, found, known) = (ui.wallet.clone(), ui.find_address(&address), app.get_contact().known);
+        let work = async move {
+            let id = found.await?;
+            wallet.save_contact(&id, &name, &note, checked, known)?;
+            Ok(ContactItem { known: true, id: id.as_str().into(), name, note, checked })
+        };
+        ui.run(work, move |ui, app, contact| match saf0o_core::ens::is_name(&address) {
+            // Show the address that was found, so the user can check it.
+            true => app.set_contact(contact),
+            false => ui.go(app, app.get_contact_back()),
+        });
     });
     on!(on_remove_contact, |ui, app, id| {
         if let Ok(address) = id.parse() {
@@ -329,9 +363,9 @@ fn connect(app: &App, ui: &Ui) {
         },
         |ui, app, ()| ui.go(app, Page::Home),
     ));
-    on!(on_watch, |ui, app, address, name| match ui.wallet.watch_account(&address, &name) {
-        Ok(()) => ui.go(&app, Page::Home),
-        Err(error) => app.set_message(error.message.into()),
+    on!(on_watch, |ui, app, address, name| {
+        let (wallet, found) = (ui.wallet.clone(), ui.find_address(&address));
+        ui.run(async move { wallet.watch_account(&found.await?, &name) }, |ui, app, ()| ui.go(app, Page::Home));
     });
 
     on!(on_send, |ui, app, key| {
@@ -356,7 +390,9 @@ fn connect(app: &App, ui: &Ui) {
     on!(on_submit_send, |ui, app, to, amount| {
         let Some(holding) = ui.holding(&app.get_asset()) else { return };
         let Some(account) = ui.account() else { return };
-        let calls = ui.recipient(&to).and_then(|to| {
+        let (wallet, to) = (ui.wallet.clone(), ui.find_recipient(&to));
+        let work = async move {
+            let (to, name) = to.await?;
             let amount = parse_units(&amount, holding.decimals).filter(|amount| !amount.is_zero());
             let amount = amount.ok_or_else(|| failed("Enter a valid amount"))?;
             if amount > holding.balance {
@@ -365,15 +401,11 @@ fn connect(app: &App, ui: &Ui) {
             if Some(to) == holding.token || to.is_zero() {
                 return Err(failed("Nobody could use what you send to this address"));
             }
-            Ok(vec![transfer(holding.token, to, amount)])
-        });
-        match calls {
-            Err(error) => app.set_message(error.message.into()),
-            Ok(calls) => {
-                let (wallet, operation) = (ui.wallet.clone(), Operation::new(holding.chain, account, calls));
-                ui.run(async move { wallet.propose(operation).await }, |ui, app, id| ui.open_review(app, &id));
-            }
-        }
+            let mut operation = Operation::new(holding.chain, account, vec![transfer(holding.token, to, amount)]);
+            operation.names.extend(name.map(|name| (to, name)));
+            wallet.propose(operation).await
+        };
+        ui.run(work, |ui, app, id| ui.open_review(app, &id));
     });
 
     on!(on_approve, |ui, app, password, confirmed| {

@@ -85,6 +85,14 @@ fn party(main: &Main, address: Address) -> String {
     main.name_of(address).map_or_else(|| address.to_string(), |name| format!("{name}\n{address}"))
 }
 
+/// The same, with the ENS name when the user gave none.
+fn receiver(main: &Main, operation: &Operation, address: Address) -> String {
+    match operation.names.get(&address).filter(|_| main.name_of(address).is_none()) {
+        Some(name) => format!("{name} (ENS)\n{address}"),
+        None => party(main, address),
+    }
+}
+
 fn token_amount(operation: &Operation, token: Address, value: U256) -> String {
     match operation.tokens.get(&token) {
         Some(info) => format!("{} {}", amount(value, info.decimals, 8), info.symbol),
@@ -154,7 +162,7 @@ fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
             Some(Action::Transfer { token, from, to, amount }) => {
                 lines.push(line("Amount", token_amount(operation, *token, *amount), true));
                 lines.extend(from.map(|from| line("From", party(main, from), true)));
-                lines.push(line("To", party(main, *to), true));
+                lines.push(line("To", receiver(main, operation, *to), true));
                 lines.push(line("Token", party(main, *token), true));
             }
             Some(Action::Approve { token, spender, amount, .. }) => {
@@ -162,11 +170,13 @@ fn operation_lines(main: &Main, operation: &Operation) -> (Vec<Line>, String) {
                     true => "Unlimited".into(),
                     false => token_amount(operation, *token, *amount),
                 };
-                lines.push(line("Allowed", party(main, *spender), true));
+                lines.push(line("Allowed", receiver(main, operation, *spender), true));
                 lines.push(line("Limit", limit, true));
                 lines.push(line("Token", party(main, *token), true));
             }
-            _ => lines.push(line("To", call.to.map_or("New contract".into(), |to| party(main, to)), true)),
+            _ => {
+                lines.push(line("To", call.to.map_or("New contract".into(), |to| receiver(main, operation, to)), true))
+            }
         }
         if !call.data.is_empty() && action.is_none() {
             let data = call.data.to_string();

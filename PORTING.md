@@ -10,16 +10,20 @@ tests, then tick the item.
 - [x] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
 - [x] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
 - [x] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
-- [ ] Never tried on Windows: the whole app. See "Known limits" in `NOTES.md`. Also measure RAM and hidden idle CPU there
-      (limits: 60 MB, 0.1 % of a core). macOS showed 0.3 % with the window open, 20 to 60 s after the start.
+- [ ] On Windows it starts and shows the panel, and nobody has used it yet. See "Known limits" in `NOTES.md`. Measured on
+      2026-12-24 with `scripts/measure.ps1`, window open, one watched account: 8.7 MB private, 63 MB working set, 0 % CPU over
+      30 s (limits: 60 MB, 0.1 % of a core). Still to measure: the hidden state. macOS showed 0.3 % with the window open.
 
 ## 1. Daily use
 - [x] Token allowances: list, refresh, revoke, clear (`main/tokenApprovals`, `app/tray/Account/Approvals`)
 - [x] Contacts: add, edit, delete, save a contract from a review (`main/addressBook`, `app/dash/AddressBook`)
 - [ ] Contacts: import and export a file (`main/addressBook/files.ts`). Needs a file dialog, like the keystore import
 - [x] Recent recipients and look-alike address warnings (`main/recentRecipients`, `main/addressSafety`, `outboundAddressMemory`)
-- [ ] ENS names in Send and in reviews (`main/nebula`, `resolveEnsName`, `app/tray/Account/Requests/Ens`)
-- [ ] Desktop notifications for finished transactions (`main/notifications`, `transactionNotifications`)
+- [x] ENS names in Send, contacts, watched accounts and reviews (`main/nebula`, `resolveEnsName`)
+- [ ] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). After the outbound allowlist
+- [ ] ENS names with other letters than a-z (ENSIP-15 tables). Refused with a message now
+- [ ] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
+      keeps its tray icon private (`main/notifications`, `transactionNotifications`)
 - [ ] Older activity from the imported profile, account activity from the chain (`main/accountActivity`, `activity`)
 - [ ] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [ ] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`, `main/inspector`)

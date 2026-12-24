@@ -8,6 +8,7 @@ pub mod api;
 pub mod assets;
 pub mod chains;
 pub mod contacts;
+pub mod ens;
 pub mod gas;
 pub mod history;
 pub mod import;
