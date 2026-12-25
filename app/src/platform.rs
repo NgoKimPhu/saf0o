@@ -298,14 +298,16 @@ mod system {
         }
     }
 
-    /// The window of the app, by its title. The tray icon, the clipboard and the input method have windows too.
+    /// The window of the app: the one with its title that stays on top. The clipboard and the input method have windows too,
+    /// and Slint gives the tray icon a hidden one with the name of the program as its title, which is also "Saf0o".
     fn own_window() -> HWND {
         unsafe extern "system" fn check(window: HWND, found: LPARAM) -> i32 {
             // SAFETY: `found` is the reference below.
             unsafe {
                 let mut title = [0; 8];
                 let length = GetWindowTextW(window, title.as_mut_ptr(), title.len() as i32);
-                if String::from_utf16_lossy(&title[..length as usize]) == "Saf0o" {
+                let on_top = GetWindowLongPtrW(window, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0;
+                if on_top && String::from_utf16_lossy(&title[..length as usize]) == "Saf0o" {
                     *(found as *mut HWND) = window;
                 }
             }

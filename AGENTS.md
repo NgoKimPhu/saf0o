@@ -28,6 +28,7 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 
 - `Saf0oSans-*.ttf` are cut from the Electron app's `Recursive_VF_1.085.woff2` (MONO 0, CASL 0, CRSV 0) at weights 480 and 660,
   not 400 and 600: Slint draws light text on dark without the edge correction of Windows, so it looks thinner. Widths do not change.
+- On Windows, try the program under the name `Saf0o.exe`, as it is installed: Slint names its hidden tray window after the file.
 - Logos: `core/src/logos.rs` downloads those of held tokens from CoinGecko into the profile's folder `logos`. Where they are is
   the last column of `core/assets/tokens.tsv`. Marks of networks and Yearn's logos are in `app/assets`.
   Other networks show the icon of their explorer (`core/src/favicon.rs`). A new mark also needs its id in `networks::has_mark`.
