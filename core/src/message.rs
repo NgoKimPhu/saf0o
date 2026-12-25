@@ -10,6 +10,7 @@ use crate::{
     gas::parse_quantity,
     guard,
     keys::Signature,
+    now_ms,
     operation::{Token, short},
     provider::Call,
     requests::Kind,
@@ -21,6 +22,7 @@ use crate::{
 /// A slow node must not hold the question back.
 const TOKEN_TIMEOUT: Duration = Duration::from_secs(3);
 const SIGN_IN: &str = " wants you to sign in with your Ethereum account:";
+const INCOMPLETE: &str = "The sign-in message is incomplete or not in the usual form";
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Message {
@@ -121,8 +123,11 @@ fn parse_message(method: &str, params: &Value, account: Address) -> RpcResult<Ve
 }
 
 /// Checks an EIP-4361 sign-in message against who really asks. A phishing site shows the text of another one.
-fn sign_in_warnings(text: &str, origin: &str, account: Address, chain: u64) -> Vec<String> {
-    let Some((domain, rest)) = text.split_once(SIGN_IN) else { return vec![] };
+fn sign_in_warnings(text: &str, origin: &str, account: Address, chain: u64, now_ms: u64) -> Vec<String> {
+    let Some((domain, rest)) = text.split_once(SIGN_IN) else {
+        let similar = text.contains(SIGN_IN.trim_end_matches(':'));
+        return if similar { vec![INCOMPLETE.into()] } else { vec![] };
+    };
     let mut warnings = Vec::new();
     let domain = domain.rsplit_once("://").map_or(domain, |(_, domain)| domain);
     let host = |url: &str| url::Url::parse(url).ok().map(|url| (url.host_str().map(str::to_owned), url.port()));
@@ -130,16 +135,68 @@ fn sign_in_warnings(text: &str, origin: &str, account: Address, chain: u64) -> V
     if origin.is_none() || origin != host(&format!("https://{domain}")) {
         warnings.push(format!("This signs you in to {domain}, but another app asks for it"));
     }
-    let field = |name: &str| rest.lines().find_map(|line| line.strip_prefix(name)).map(str::trim);
+    // The last one counts: the free text of the app comes before the fields, and can look like one.
+    let field = |name: &str| rest.lines().rev().find_map(|line| line.strip_prefix(name)).map(str::trim);
     if rest.lines().nth(1).and_then(|line| line.trim().parse().ok()) != Some(account) {
         warnings.push("The message names a different account".into());
     }
     match field("Chain ID:") {
         Some(id) if id.parse() == Ok(chain) => {}
         Some(id) => warnings.push(format!("The message is for network {id}, not for the current one")),
-        None => warnings.push("The sign-in message is incomplete".into()),
+        None => {}
+    }
+    let now = i64::try_from(now_ms / 1000).unwrap_or(i64::MAX);
+    let [issued, start, end] =
+        ["Issued At:", "Not Before:", "Expiration Time:"].map(|name| field(name).map(unix_seconds));
+    let is_complete = ["URI:", "Version:", "Chain ID:", "Nonce:"].iter().all(|name| field(name).is_some());
+    if !is_complete || issued.is_none() || [issued, start, end].contains(&Some(None)) {
+        warnings.push(INCOMPLETE.into());
+    }
+    if end.flatten().is_some_and(|end| end <= now) {
+        warnings.push("This sign-in message has expired".into());
+    }
+    if start.flatten().is_some_and(|start| start > now) {
+        warnings.push("This sign-in message is not valid yet".into());
+    }
+    if issued.flatten().is_some_and(|issued| issued > now) {
+        warnings.push("This sign-in message has a date in the future".into());
     }
     warnings
+}
+
+/// Seconds since 1970 of a time such as `2026-12-25T08:30:00.000Z` or `2026-12-25T08:30:00+07:00`.
+fn unix_seconds(text: &str) -> Option<i64> {
+    let number = |from: usize, to: usize| {
+        let digits = text.get(from..to).filter(|digits| digits.bytes().all(|byte| byte.is_ascii_digit()))?;
+        digits.parse::<i64>().ok()
+    };
+    let is_mark = |at: usize, marks: &[u8]| text.as_bytes().get(at).is_some_and(|byte| marks.contains(byte));
+    let marks = [(4, &b"-"[..]), (7, b"-"), (10, b"Tt"), (13, b":"), (16, b":")];
+    if !marks.iter().all(|(at, marks)| is_mark(*at, marks)) {
+        return None;
+    }
+    let (year, month, day) = (number(0, 4)?, number(5, 7)?, number(8, 10)?);
+    let (hour, minute, second) = (number(11, 13)?, number(14, 16)?, number(17, 19)?);
+    if !((1..=12).contains(&month) && (1..=31).contains(&day) && hour < 24 && minute < 60 && second <= 60) {
+        return None;
+    }
+    let mut zone = 19;
+    if is_mark(zone, b".") {
+        zone += 1 + text[20..].bytes().take_while(u8::is_ascii_digit).count();
+    }
+    let offset = match text.get(zone..)? {
+        "Z" | "z" => 0,
+        other if other.len() == 6 && is_mark(zone, b"+-") && is_mark(zone + 3, b":") => {
+            let minutes = number(zone + 1, zone + 3)? * 60 + number(zone + 4, zone + 6)?;
+            if is_mark(zone, b"-") { -minutes } else { minutes }
+        }
+        _ => return None,
+    };
+    // Days since 1970, with years that start in March so that the leap day comes last.
+    let (year, month) = if month > 2 { (year, month - 3) } else { (year - 1, month + 9) };
+    let days = year * 365 + year.div_euclid(4) - year.div_euclid(100) + year.div_euclid(400);
+    let days = days + (month * 153 + 2) / 5 + day - 1 - 719_468;
+    Some(((days * 24 + hour) * 60 + minute - offset) * 60 + second)
 }
 
 /// What a typed message lets someone do with the account's tokens.
@@ -256,7 +313,7 @@ impl Wallet {
         let text = String::from_utf8(bytes.clone()).ok().filter(|_| bytes.len() != 32);
         let origin = self.read(|main| main.origins.get(call.origin_id).map(|origin| origin.name.clone()));
         let mut warnings = match &text {
-            Some(text) => sign_in_warnings(text, &origin.unwrap_or_default(), account, call.chain),
+            Some(text) => sign_in_warnings(text, &origin.unwrap_or_default(), account, call.chain, now_ms()),
             None => vec!["This is not readable text. Sign it only if you know what it is".into()],
         };
         if method == "eth_sign" {
@@ -371,14 +428,59 @@ mod tests {
         assert!(parse("personal_sign", json!(["0x123", account])).is_err());
     }
 
+    /// 2026-12-25T08:30:00Z.
+    const NOW: u64 = 1_798_187_400_000;
+
+    fn sign_in(statement: &str, times: &str) -> String {
+        let fields = "URI: https://app.example\nVersion: 1\nChain ID: 1\nNonce: 12345678";
+        format!("app.example{SIGN_IN}\n{ACCOUNT}\n\n{statement}\n\n{fields}\n{times}")
+    }
+
     #[test]
     fn sign_in_for_another_site_is_flagged() {
-        let text = format!("app.example{SIGN_IN}\n{ACCOUNT}\n\nURI: https://app.example\nChain ID: 1\nNonce: 1");
-        assert!(sign_in_warnings(&text, "https://app.example", ACCOUNT, 1).is_empty());
-        assert_eq!(sign_in_warnings(&text, "https://evil.example", ACCOUNT, 1).len(), 1);
-        assert_eq!(sign_in_warnings(&text, "https://app.example:8443", ACCOUNT, 1).len(), 1);
-        assert_eq!(sign_in_warnings(&text, "https://app.example", Address::ZERO, 10).len(), 2);
-        assert!(sign_in_warnings("hello", "https://app.example", ACCOUNT, 1).is_empty());
+        let text = sign_in("Hello", "Issued At: 2026-12-25T08:29:00.000Z");
+        let count = |origin, account, chain| sign_in_warnings(&text, origin, account, chain, NOW).len();
+        assert_eq!(count("https://app.example", ACCOUNT, 1), 0);
+        assert_eq!(count("https://evil.example", ACCOUNT, 1), 1);
+        assert_eq!(count("https://app.example:8443", ACCOUNT, 1), 1);
+        assert_eq!(count("https://app.example", Address::ZERO, 10), 2);
+        assert!(sign_in_warnings("hello", "https://app.example", ACCOUNT, 1, NOW).is_empty());
+    }
+
+    #[test]
+    fn a_sign_in_that_a_careful_site_would_refuse_is_flagged() {
+        let warnings = |text: &str| sign_in_warnings(text, "https://app.example", ACCOUNT, 1, NOW).join("; ");
+        let times = |times: &str| warnings(&sign_in("Hello", times));
+        let issued = "Issued At: 2026-12-25T08:29:00Z";
+        assert_eq!(times(&format!("{issued}\nExpiration Time: 2026-12-25T15:31:00+07:00")), "");
+        // Somebody kept an old message, or prepares one for later.
+        assert!(times(&format!("{issued}\nExpiration Time: 2026-12-25T15:30:00+07:00")).contains("expired"));
+        assert!(times(&format!("{issued}\nNot Before: 2026-12-26T00:00:00Z")).contains("not valid yet"));
+        assert!(times("Issued At: 2027-01-01T00:00:00Z").contains("in the future"));
+        assert_eq!(times("Issued At: yesterday"), INCOMPLETE);
+        assert_eq!(times(""), INCOMPLETE);
+        assert_eq!(warnings(&sign_in("Hello", issued).replace("account:", "account")), INCOMPLETE);
+        // The free text must not hide what the real field says.
+        let other = sign_in("Chain ID: 1", issued).replace("Version: 1\nChain ID: 1", "Version: 1\nChain ID: 10");
+        assert!(warnings(&other).contains("network 10"));
+    }
+
+    #[test]
+    fn times_are_read_across_leap_days_and_zones() {
+        assert_eq!(unix_seconds("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(unix_seconds("2000-02-29T12:00:00.123Z"), Some(951_825_600));
+        assert_eq!(unix_seconds("2026-12-25T08:30:00Z"), Some(1_798_187_400));
+        assert_eq!(unix_seconds("2026-12-25T01:30:00-07:00"), Some(1_798_187_400));
+        for bad in [
+            "",
+            "2026-12-25",
+            "2026-13-25T08:30:00Z",
+            "2026-12-25T08:30:00",
+            "2026-12-25T08:30:00.é",
+            "+026-12-25T08:30:00Z",
+        ] {
+            assert_eq!(unix_seconds(bad), None, "{bad}");
+        }
     }
 
     #[test]
