@@ -262,6 +262,11 @@ impl Ui {
     }
 
     fn show(&self) {
+        self.open();
+        platform::take_focus();
+    }
+
+    fn open(&self) {
         let Some(app) = self.app.upgrade() else { return };
         view::refresh(&app, &self.wallet);
         self.place(&app);
@@ -333,6 +338,7 @@ impl Ui {
 
     fn hide(&self) {
         let Some(app) = self.app.upgrade() else { return };
+        HIDDEN.set(Some(std::time::Instant::now()));
         if app.get_clear() {
             // Slide out first. The picture Windows keeps for the next time is then an empty one.
             app.set_open(false);
@@ -367,6 +373,8 @@ impl Ui {
         }
     }
 }
+
+thread_local!(static HIDDEN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) });
 
 /// The scale of the display, before the user's own size is added.
 fn display_scale(app: &App, size: f32) -> f32 {
@@ -1325,7 +1333,12 @@ fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path
         }
     });
     let shared = ui.clone();
-    tray.on_toggle(move || shared.toggle());
+    tray.on_toggle(move || {
+        // The press on the icon took the focus from the panel, which hid it already. The same click must not open it again.
+        if HIDDEN.get().is_none_or(|at| at.elapsed() > Duration::from_millis(500)) {
+            shared.toggle();
+        }
+    });
     let shared = ui.clone();
     tray.on_lock(move || shared.wallet.lock_signers());
     let shared = ui.clone();
@@ -1451,7 +1464,8 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
         if !app.window().is_visible() {
             watch.take();
             if at_edge && edge.get() == 2 {
-                ui.show();
+                // The mouse can touch the edge while the user types elsewhere.
+                ui.open();
             }
             return edge.set(if at_edge { (edge.get() + 1).min(3) } else { 0 });
         }

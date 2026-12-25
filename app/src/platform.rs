@@ -30,7 +30,7 @@ pub fn open_link(url: &str) {
 
 #[cfg(not(windows))]
 pub use panel::{
-    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency,
+    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency, take_focus,
     use_shortcut, work_area,
 };
 #[cfg(all(test, windows))]
@@ -38,7 +38,7 @@ pub use system::is_key;
 pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
 #[cfg(windows)]
 pub use system::{
-    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency,
+    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency, take_focus,
     use_shortcut, work_area,
 };
 
@@ -128,6 +128,13 @@ mod system {
     pub fn foreground() -> usize {
         // SAFETY: takes nothing.
         unsafe { GetForegroundWindow() as usize }
+    }
+
+    /// Gives the keyboard to the panel. The window library shows it without that. Windows refuses when the user did not
+    /// just use the shortcut or the tray icon.
+    pub fn take_focus() {
+        // SAFETY: a window of this thread, or null, which does nothing.
+        unsafe { SetForegroundWindow(own_window()) };
     }
 
     /// Whether the user pressed a mouse button since the last call, anywhere.
@@ -543,6 +550,8 @@ mod panel {
         false
     }
 
+    pub fn take_focus() {}
+
     pub fn foreground_is_ours() -> bool {
         true
     }
@@ -632,6 +641,8 @@ mod panel {
     pub fn clicked() -> bool {
         false
     }
+
+    pub fn take_focus() {}
 
     pub fn foreground_is_ours() -> bool {
         MainThreadMarker::new().is_some_and(|main| NSApplication::sharedApplication(main).isActive())
