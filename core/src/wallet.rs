@@ -106,6 +106,7 @@ impl Wallet {
         // Fails only when a provider is installed already, which is just as good.
         #[expect(deprecated, reason = "ring has no post-quantum key exchange; aws-lc does not cross-compile here")]
         let _ = rustls::crypto::ring::default_provider().install_default();
+        crate::backup::apply_reset(directory)?;
         crate::backup::apply_staged(directory)?;
         let store = Store::new(directory)?;
         let stored = store.load()?;

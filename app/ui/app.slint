@@ -143,6 +143,7 @@ export component App inherits Window {
     callback save-backup(string);
     callback open-backup(string);
     callback restore-backup();
+    callback reset();
     callback import-phrase(string, string, string);
     callback import-key(string, string, string);
     callback watch(string, string);
@@ -336,7 +337,7 @@ export component App inherits Window {
                 publish(index, address, contract, compiler, arguments, etherscan) => { root.in-side = true; root.publish(index, address, contract, compiler, arguments, etherscan); }
             } }
             if side == Page.settings: Enter { SettingsPage {
-                width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.in-side == true ? root.message : ""; check-update => { root.in-side = true; root.check-update(); }
+                width: 100%; height: 100%; settings: root.settings; version: root.version; message: root.in-side == true ? root.message : ""; reset => { root.in-side = true; root.reset(); } check-update => { root.in-side = true; root.check-update(); }
                 go(page) => { root.in-side = true; root.navigate(page); } set-auto-lock(i) => { root.in-side = true; root.set-auto-lock(i); } set-flag(name, on) => { root.in-side = true; root.set-flag(name, on); } set-left(on) => { root.in-side = true; root.set-left(on); }
                 set-scale(i) => { root.in-side = true; root.set-scale(i); } set-transparency(i) => { root.in-side = true; root.set-transparency(i); } set-shortcut(on, keys, key) => { root.in-side = true; root.set-shortcut(on, keys, key); } set-key(name, value) => { root.in-side = true; root.set-key(name, value); }
             } }

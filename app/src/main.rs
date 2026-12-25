@@ -727,6 +727,18 @@ fn connect(app: &App, ui: &Ui) {
             Err(error) => app.set_message(slint::format!("Nothing changed: {error}")),
         }
     });
+    on!(on_reset, |ui, app| {
+        if ui.wallet.read(|main| main.rest.get("launch").is_some_and(|on| on == true)) {
+            let _ = platform::start_with_computer(false);
+        }
+        match backup::stage_reset(ui.wallet.folder()) {
+            Ok(()) => {
+                RESTART.store(true, Ordering::Relaxed);
+                let _ = slint::quit_event_loop();
+            }
+            Err(error) => app.set_message(slint::format!("Nothing changed: {error}")),
+        }
+    });
     on!(on_import_phrase, |ui, app, phrase, password, name| ui.compute(
         move |wallet| {
             let words = phrase.split_whitespace().map(str::to_lowercase).collect::<Vec<_>>().join(" ");
@@ -1501,7 +1513,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok::<(), std::io::Error>(())
         }
     };
-    if folder.join("state.json").exists() || folder.join("restore/state.json").exists() || !has_old {
+    // After a reset the wallet starts empty, and does not take over the old profile again.
+    if backup::is_reset(&folder)
+        || folder.join("state.json").exists()
+        || folder.join("restore/state.json").exists()
+        || !has_old
+    {
         begin()?;
     } else if let Err(error) = update() {
         log::error!("could not take over the old profile: {error}");

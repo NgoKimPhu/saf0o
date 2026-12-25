@@ -1246,7 +1246,10 @@ export component SettingsPage inherits VerticalLayout {
     callback set-shortcut(bool, int, string);
     callback set-key(string, string);
     callback check-update();
+    callback reset();
     property <int> part;
+    property <bool> resetting;
+    property <string> typed;
     Header { title: "Settings"; back-clicked => { root.go(Page.control); } }
     Nav { page: Page.settings; go(page) => { root.go(page); } }
     ScrollView {
@@ -1317,6 +1320,16 @@ export component SettingsPage inherits VerticalLayout {
                     padding: 16px; spacing: 18px; alignment: start;
                     KeyField { label: "dRPC API keys, to preview results"; saved: settings.drpc-key; save(key) => { root.set-key("drpc", key); } }
                     HorizontalLayout { Muted { text: version; horizontal-stretch: 1; vertical-alignment: center; } Action { small: true; text: "Check for updates"; horizontal-stretch: 0; clicked => { root.check-update(); } } }
+                    Divider {}
+                    if !resetting: Action { text: "Reset Saf0o"; ink: Theme.danger; clicked => { resetting = true; } }
+                    if resetting: Notice { ink: Theme.danger; text: "This deletes every account, key, network, contact, connected app and setting from this computer, and starts Saf0o again. Nobody can undo it. Without your recovery phrases, private keys or a backup, the money in these accounts is lost."; }
+                    if resetting: Muted { text: "The files of the old Electron version stay, if there are any. They hold keys too."; wrap: word-wrap; }
+                    if resetting: Field { label: "Type RESET to go on"; text <=> typed; }
+                    if resetting: HorizontalLayout {
+                        spacing: 10px;
+                        Action { text: "Cancel"; horizontal-stretch: 1; clicked => { resetting = false; typed = ""; } }
+                        Action { text: "Delete everything"; ink: Theme.danger; horizontal-stretch: 1; enabled: typed == "RESET"; clicked => { root.reset(); } }
+                    }
                 }
             }
         }

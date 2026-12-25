@@ -185,6 +185,11 @@ pub fn open(bytes: &[u8], password: &str) -> RpcResult<Backup> {
     Ok(Backup { created: payload["createdAt"].as_str().unwrap_or_default().into(), import })
 }
 
+/// Everything in a profile that matters.
+const PARTS: [&str; 3] = ["signers", "services.json", "state.json"];
+const BEFORE: &str = "before-restore-";
+const RESET: &str = "reset";
+
 /// Puts a backup next to the profile in use. The next start takes it.
 pub fn stage(backup: &Backup, profile: &Path) -> io::Result<()> {
     let staged = profile.join(STAGED);
@@ -202,9 +207,8 @@ pub fn apply_staged(profile: &Path) -> io::Result<bool> {
     if !staged.join("state.json").exists() {
         return Ok(false);
     }
-    let previous = profile.join(format!("before-restore-{}", now_ms()));
+    let previous = profile.join(format!("{BEFORE}{}", now_ms()));
     fs::create_dir_all(&previous)?;
-    const PARTS: [&str; 3] = ["signers", "services.json", "state.json"];
     for part in PARTS {
         if profile.join(part).exists() {
             fs::rename(profile.join(part), previous.join(part))?;
@@ -217,6 +221,34 @@ pub fn apply_staged(profile: &Path) -> io::Result<bool> {
     }
     fs::remove_dir_all(staged)?;
     Ok(true)
+}
+
+/// Marks the profile for deletion. The next start does it, because this one still has the files open and saves them.
+pub fn stage_reset(profile: &Path) -> io::Result<()> {
+    fs::write(profile.join(RESET), "")
+}
+
+pub fn is_reset(profile: &Path) -> bool {
+    profile.join(RESET).exists()
+}
+
+/// Deletes the accounts, keys and settings, and the older profiles that a restore kept. Only names this app writes,
+/// because the folder can be any the user started the app with.
+pub(crate) fn apply_reset(profile: &Path) -> io::Result<()> {
+    if !is_reset(profile) {
+        return Ok(());
+    }
+    for entry in fs::read_dir(profile)? {
+        let (entry, name) = entry.map(|entry| (entry.path(), entry.file_name().to_string_lossy().into_owned()))?;
+        if PARTS.contains(&name.as_str())
+            || [STAGED, "logos", "state.tmp", "services.tmp"].contains(&name.as_str())
+            || name.starts_with(BEFORE)
+        {
+            if entry.is_dir() { fs::remove_dir_all(entry)? } else { fs::remove_file(entry)? }
+        }
+    }
+    // Last: after a crash in between, the next start goes on.
+    fs::remove_file(profile.join(RESET))
 }
 
 impl Wallet {
@@ -265,5 +297,25 @@ mod tests {
         let backup = open(include_bytes!("../tests/fixtures/electron.saf0o-backup"), "backup password").unwrap();
         assert_eq!(backup.import.signer_count(), 1);
         assert_eq!(backup.created, "2026-12-24T00:00:00.000Z");
+    }
+
+    #[test]
+    fn a_reset_leaves_no_key_behind_and_nothing_of_others_is_touched() {
+        let folder = std::env::temp_dir().join(format!("saf0o-{}", uuid::Uuid::new_v4()));
+        for name in ["signers", "before-restore-5/signers", "logos", "photos"] {
+            fs::create_dir_all(folder.join(name)).unwrap();
+            fs::write(folder.join(name).join("a.json"), "x").unwrap();
+        }
+        fs::write(folder.join("state.json"), "x").unwrap();
+        fs::write(folder.join("notes.txt"), "x").unwrap();
+        // Without the mark every start would delete the accounts.
+        apply_reset(&folder).unwrap();
+        assert!(folder.join("signers/a.json").exists());
+
+        stage_reset(&folder).unwrap();
+        apply_reset(&folder).unwrap();
+        let left = fs::read_dir(&folder).unwrap().map(|entry| entry.unwrap().file_name().into_string().unwrap());
+        assert_eq!(left.collect::<std::collections::BTreeSet<_>>(), ["notes.txt", "photos"].map(String::from).into());
+        fs::remove_dir_all(folder).unwrap();
     }
 }
