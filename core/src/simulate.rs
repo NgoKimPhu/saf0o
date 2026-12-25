@@ -16,6 +16,8 @@ use crate::{
 /// Nodes report moves of the network's own coin as transfers of this token.
 const NATIVE: Address = address!("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
 const TRANSFER: B256 = b256!("ddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef");
+/// `Upgraded(address)`, which a standard proxy (ERC-1967) logs.
+const UPGRADED: B256 = b256!("bc7cd75a20ee27fd9adebab32041f755214dbc6bffa90cc0225b39da2e5c2d3b");
 const TRANSFER_SINGLE: B256 = b256!("c3d58168c5ae7397731d063d5bbf3d657854427343f4c083240f7aacaa2d0f62");
 
 /// Net change of one asset in the account.
@@ -34,6 +36,8 @@ pub struct Simulation {
     pub gas_used: Vec<u64>,
     pub failure: Option<String>,
     pub changes: Vec<Change>,
+    /// Proxies that would get other code, and that code.
+    pub upgrades: Vec<(Address, Address)>,
 }
 
 impl Wallet {
@@ -95,8 +99,15 @@ fn parse(result: &Value, account: Address, expected: usize) -> Option<Simulation
         }
         logs.extend(call["logs"].as_array().into_iter().flatten());
     }
+    simulation.upgrades = logs.iter().filter_map(|log| upgrade(log)).collect();
     simulation.changes = net_changes(logs, account);
     Some(simulation)
+}
+
+fn upgrade(log: &Value) -> Option<(Address, Address)> {
+    let topics: Vec<B256> = serde_json::from_value(log["topics"].clone()).ok()?;
+    let [UPGRADED, code] = topics[..] else { return None };
+    Some((serde_json::from_value(log["address"].clone()).ok()?, Address::from_word(code)))
 }
 
 /// What an account gained and lost in total, from the logs of token moves.
@@ -153,6 +164,15 @@ fn moved(log: &Value) -> Option<Moved> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_the_standard_event_counts_as_an_upgrade() {
+        // A typo here would silently turn the warning off.
+        assert_eq!(UPGRADED, alloy_primitives::keccak256("Upgraded(address)"));
+        let [proxy, code] = [1, 2].map(Address::repeat_byte);
+        assert_eq!(upgrade(&json!({ "address": proxy, "topics": [UPGRADED, code.into_word()] })), Some((proxy, code)));
+        assert_eq!(upgrade(&json!({ "address": proxy, "topics": [TRANSFER, code.into_word()] })), None);
+    }
 
     #[test]
     fn changes_are_net_and_only_for_the_account() {

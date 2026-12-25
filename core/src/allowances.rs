@@ -89,7 +89,7 @@ fn observed(main: &Main, now: u64) -> Vec<Observed> {
 }
 
 fn allowance_call(entry: &Observed) -> (Address, Bytes) {
-    (entry.token, abi::encode(hex!("dd62ed3e"), &[entry.account.into_word(), entry.spender.into_word()]))
+    (entry.token, abi::allowance(entry.account, entry.spender))
 }
 
 impl Wallet {

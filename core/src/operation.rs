@@ -714,6 +714,7 @@ impl Wallet {
         if app_fee && operation.fees_fixed {
             operation.notes.push("The app chose the network fee".into());
         }
+        let mut upgrades = vec![];
         match simulation {
             Some(simulation) => {
                 if let Some(reason) = simulation.failure
@@ -722,11 +723,17 @@ impl Wallet {
                     operation.warnings.push(format!("This will probably fail: {reason}"));
                 }
                 operation.changes = simulation.changes;
+                upgrades = simulation.upgrades;
             }
             None if operation.calls.is_empty() => {}
+            // Nobody can see from the calls alone what several of them do together.
+            None if operation.batch.is_some() => {
+                operation.warnings.push("This network could not simulate what these calls do together".into());
+            }
             None => operation.notes.push("This network could not simulate the result".into()),
         }
         self.describe(operation).await;
+        self.describe_code(operation, upgrades).await;
         operation.data_fee = self.data_fee(operation).await?;
         Ok(())
     }
@@ -885,6 +892,56 @@ impl Wallet {
             warnings.push(text.into());
         }
         operation.warnings.extend(warnings);
+    }
+
+    /// Whose code runs or changes, and what a spender may take already. A check that fails says nothing.
+    async fn describe_code(&self, operation: &mut Operation, mut upgrades: Vec<(Address, Address)>) {
+        let chain = operation.chain;
+        upgrades.sort_unstable();
+        upgrades.dedup();
+        // ponytail: a contract can change its code without the standard log. Only a storage trace would show that,
+        // and public nodes refuse to run one.
+        let replaced = upgrades.into_iter().map(async |(proxy, code)| {
+            // A new contract logs this too, but it has no users yet.
+            let is_old = !self.code(chain, proxy).await.ok()?.is_empty();
+            is_old.then(|| format!("This replaces the code of the contract {proxy} with {code}"))
+        });
+        let mut targets: Vec<Address> = operation.calls.iter().filter_map(|call| call.to).collect();
+        targets.sort_unstable();
+        targets.dedup();
+        targets.retain(|to| *to != operation.account && operation.codes.get(to) != Some(&KECCAK256_EMPTY));
+        let delegated = targets.into_iter().map(async |to| {
+            let code = delegate_of(&self.code(chain, to).await.ok()?)?;
+            Some(format!("{} is an account that runs the code of {code}", short(to)))
+        });
+        let owner = if operation.mode == Mode::Direct { operation.sender } else { operation.account };
+        let approvals = operation.actions().filter_map(|(_, action)| match action {
+            Some(Action::Approve { token, spender, amount, permit2: false }) if !amount.is_zero() => {
+                Some((token, spender))
+            }
+            _ => None,
+        });
+        let tokens = &operation.tokens;
+        let allowed = approvals.map(async |(token, spender)| {
+            // The approval of one collectible looks the same. Its contract does not answer this.
+            let known = tokens.get(&token)?;
+            let call = json!([{ "to": token, "data": abi::allowance(owner, spender) }, "latest"]);
+            let amount = self.chains.quantity(chain, "eth_call", call).await.ok().filter(|amount| !amount.is_zero())?;
+            let amount = if abi::is_unlimited(amount) {
+                "all".to_owned()
+            } else {
+                crate::assets::format_units(amount, known.decimals)
+            };
+            Some(format!(
+                "{} may take {amount} of your {} already. This replaces that amount",
+                short(spender),
+                known.symbol
+            ))
+        });
+        use futures_util::future::join_all;
+        let (replaced, delegated, allowed) = join!(join_all(replaced), join_all(delegated), join_all(allowed));
+        operation.warnings.extend(replaced.into_iter().flatten());
+        operation.notes.extend(delegated.into_iter().chain(allowed).flatten());
     }
 
     /// Symbol and decimals of a token contract, as the contract states them.

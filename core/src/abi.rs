@@ -63,6 +63,11 @@ pub fn privileges(key: Address) -> Bytes {
     encode(hex!("c066a5b1"), &[key.into_word()])
 }
 
+/// `allowance(address,address)` of a token.
+pub fn allowance(owner: Address, spender: Address) -> Bytes {
+    encode(hex!("dd62ed3e"), &[owner.into_word(), spender.into_word()])
+}
+
 /// What a call does with tokens, as far as its data tells.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Action {

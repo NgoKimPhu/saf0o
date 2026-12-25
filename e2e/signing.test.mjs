@@ -11,7 +11,7 @@ import { after, before, beforeEach, test } from 'node:test'
 import { chain, electron, listen, listenWeb, pointAt, reset, until, web, word } from './node.mjs'
 
 const WebSocket = electron('ws')
-const { AbiCoder, Interface, dnsEncode, Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization } = electron('ethers')
+const { AbiCoder, Interface, dnsEncode, Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization, id } = electron('ethers')
 
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
 const PASSWORD = 'correct-horse'
@@ -276,6 +276,46 @@ test('a review can be checked again after the account got money', async () => {
   assert.equal((await review()).problem, null)
   await wallet.command('decline')
   await sent
+})
+
+test('a review says when a contract gets other code, whose code answers, and what a spender may take already', async () => {
+  const [proxy, fresh, logic] = ['7a', '7b', '7c'].map((byte) => '0x' + byte.repeat(20))
+  chain.code[TOKEN] = '0x6001'
+  chain.code[proxy] = '0x6001'
+  chain.code[OTHER] = '0xef0100' + logic.slice(2)
+  const upgraded = (address) => ({ address, topics: [id('Upgraded(address)'), '0x' + word(logic)], data: '0x' })
+  chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [upgraded(proxy), upgraded(fresh)] })
+  const look = async (tx) => {
+    const sent = request('eth_sendTransaction', [tx])
+    const { operation } = await review()
+    await wallet.command('decline')
+    await sent
+    return [operation.warnings.join().toLowerCase(), operation.notes.join().toLowerCase()]
+  }
+  const [warnings, notes] = await look({ to: OTHER, value: '0x1' })
+  assert.match(warnings, new RegExp(`replaces the code of the contract ${proxy} with ${logic}`))
+  assert.doesNotMatch(warnings, new RegExp(fresh), 'a contract that this transaction creates is not replaced')
+  assert.match(notes, new RegExp(`runs the code of ${logic}`))
+
+  const approve = { to: TOKEN, data: '0x095ea7b3' + word(OTHER) + word(5) }
+  assert.doesNotMatch((await look(approve))[1], /already/)
+  chain.allowance = 2_500_000n
+  assert.match((await look(approve))[1], /may take 2\.5 of your usdx already/)
+})
+
+test('a batch that nobody could simulate needs a yes to that', async () => {
+  chain.code[account] = '0x6001'
+  const calls = [{ to: OTHER, value: '0x1' }, { to: OTHER, value: '0x2' }]
+  const ask = async () => {
+    const sent = send(calls)
+    const { operation } = await review()
+    await wallet.command('decline')
+    await sent
+    return operation.warnings.join()
+  }
+  assert.match(await ask(), /could not simulate/)
+  chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [] })
+  assert.doesNotMatch(await ask(), /simulate/)
 })
 
 test('the user can lower an approval before signing it', async () => {
