@@ -6,7 +6,7 @@ export enum DevicePrompt { none, confirm, pin, passphrase }
 export struct DeviceAccount { path: string, address: string, short: string, known: bool }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
-export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool, exposed: bool }
+export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool, exposed: bool, requests: int }
 export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color, logo: image, coin: bool }
 export struct GasItem { network: string, price: string, base: string, tip: string, link: string, color: color }
 export struct RequestItem { id: string, title: string, origin: string }
@@ -100,7 +100,7 @@ component AccountRow inherits Pressable {
     in property <AccountItem> account;
     /// Room for a button at the right.
     in property <length> room;
-    label: account.name + ", " + account.kind + ", " + account.total;
+    label: account.name + ", " + account.kind + ", " + account.total + (account.requests > 0 ? ", " + account.requests + " waiting" : "");
     height: 60px; border-radius: 8px;
     border-width: self.focused ? 2px : 1px;
     border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
@@ -111,6 +111,10 @@ component AccountRow inherits Pressable {
             horizontal-stretch: 1; spacing: 2px; alignment: center;
             Label { text: account.name; font-weight: 600; overflow: elide; accessible-role: none; }
             Mono { text: account.address; font-size: 12px; color: Theme.muted; accessible-role: none; }
+        }
+        if account.requests > 0 && !account.selected: VerticalLayout {
+            alignment: center;
+            Rectangle { width: 22px; height: 22px; border-radius: 11px; background: Theme.accent; Label { text: account.requests; font-size: 12px; font-weight: 600; color: Theme.inverse; horizontal-alignment: center; accessible-role: none; } }
         }
         VerticalLayout {
             spacing: 2px; alignment: center;

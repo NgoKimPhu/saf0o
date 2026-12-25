@@ -800,6 +800,11 @@ fn asset(wallet: &Wallet, main: &Main, holding: &Holding) -> AssetItem {
     }
 }
 
+/// How many requests wait for one account. Ids differ in their capital letters.
+fn waiting(requests: &[Pending], account: &str) -> i32 {
+    requests.iter().filter(|request| request.account.eq_ignore_ascii_case(account)).count() as i32
+}
+
 /// Much money behind a key that is stored on this computer.
 fn is_exposed(kind: &str, usd: f64) -> bool {
     matches!(kind, "Phrase" | "Key") && usd > 10_000.0
@@ -829,6 +834,7 @@ fn account(wallet: &Wallet, main: &Main, id: &str) -> Option<AccountItem> {
         can_sign: can_sign(wallet, id),
         signer: signer.map(|(id, _)| id).unwrap_or_default().into(),
         last: wallet.is_last_of_signer(id).is_some(),
+        requests: 0,
     })
 }
 
@@ -1042,6 +1048,9 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let shortcut = shortcut(wallet);
     let selected = main.current_account().unwrap_or_default();
     let mut accounts: Vec<_> = main.accounts.keys().filter_map(|id| account(wallet, &main, id)).collect();
+    for account in &mut accounts {
+        account.requests = waiting(&requests, &account.id);
+    }
     accounts.sort_by_key(|account| (account.kind == "Watching", account.name.clone()));
     app.set_account(accounts.iter().find(|account| account.selected).cloned().unwrap_or_default());
     if let Some(managed) = accounts.iter().find(|account| account.id == app.get_managed().id) {
@@ -1272,5 +1281,19 @@ mod tests {
     fn much_money_behind_a_key_on_this_computer_is_pointed_out() {
         assert!(is_exposed("Phrase", 10_001.0) && is_exposed("Key", 1e6));
         assert!(!is_exposed("Key", 10_000.0) && !is_exposed("Ledger", 1e6) && !is_exposed("Watching", 1e6));
+    }
+
+    #[test]
+    fn requests_are_counted_for_their_own_account() {
+        let request = |account: &str| Pending {
+            id: String::new(),
+            account: account.into(),
+            origin_id: String::new(),
+            origin: String::new(),
+            chain: 1,
+            kind: Kind::WatchToken { token: Address::ZERO, symbol: String::new() },
+        };
+        let requests = ["0xab", "0xAB", "0xcd"].map(request);
+        assert_eq!(["0xAb", "0xcd", "0xef"].map(|account| waiting(&requests, account)), [2, 1, 0]);
     }
 }
