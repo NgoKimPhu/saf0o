@@ -59,6 +59,10 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - A socket without a companion identity, a local program's key or a real web origin is refused in the HTTP upgrade (401), not after the first message.
 - Endpoints are retried from the first one after all of them failed.
 
+- Compared with the Electron app's `THREAT_MODEL.md` on 2026-12-25. What stays different: limits of an app survive when its access is
+  revoked, a copy of a signer file with the oldest encryption is not kept, and a proxy that changes its code without the standard
+  `Upgraded` event is not noticed (the Electron app compared the storage, which needs a node that allows traces).
+
 ## Not ported
 See `PORTING.md`: the ordered checklist.
 
