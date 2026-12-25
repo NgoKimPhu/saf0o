@@ -43,8 +43,11 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - The profile JSON keeps the Electron app's `main` shape, and unknown fields are preserved.
 - Protocol names with `saf0o-native` in them are fixed: local programs use them.
 - Protocol bytes must match the companion: `core/tests/fixtures/v3-transcript.json` is the shared fixture.
-- Scan every new crate first (OSV, release at least 14 days old). Never sign with `k256` or `p256` 0.13: their
-  `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387).
+- Scan every new crate first (OSV, release at least 14 days old). `.cargo/config.toml` makes cargo skip versions younger than
+  7 days, and `scripts/check.sh` runs `cargo audit` (`cargo install cargo-audit --locked`).
+- Never sign with `k256` or `p256` 0.13: their `crypto-bigint` 0.5 has a timing leak (RUSTSEC-2026-0387). It is in `Cargo.lock`
+  only through an optional feature that nothing turns on, so `.cargo/audit.toml` ignores it. Lift that when a build uses it.
+- MetaSleuth's Cloudflare check refuses HTTP/1.1 and accepts HTTP/2 with the same headers: keep reqwest's `http2` feature.
 
 - `scripts/pictures.sh <folder>` renders every screen. It also shows how to build on Linux without fontconfig headers.
 - `SAF0O_FAKE_DEVICE=<address:port>` in a debug build talks to a hardware wallet over UDP instead of USB. `e2e/ledger.test.mjs` and

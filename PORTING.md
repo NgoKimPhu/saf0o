@@ -34,9 +34,10 @@ tests, then tick the item.
 - [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
 - [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
-- [x] MetaSleuth: on by default, as in the old app. Since December 2026 its Cloudflare check refuses HTTP/1.1 and accepts
-      HTTP/2 with the same headers, so reqwest needs its `http2` feature. The old app's Node `fetch` speaks only HTTP/1.1
-      and is refused too
+- [x] MetaSleuth on by default, as in the old app
+- [ ] Swap-loss warning (owner, 2026-11-21): when every token in a review has a trusted price and it receives less than 95 % of
+      what it sends, say "Receives about N% less than it sends". The old app: `summarizeBalancePreview` in
+      `resources/domain/transaction/balanceChanges.ts`, shown in `resources/Components/BalancePreview`
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
@@ -47,7 +48,8 @@ device: an owner of one must try it first. No new crate was needed.
 - [x] Trezor: PIN, passphrase, typed data, EIP-7702 on firmware 2.12.5+. `e2e/devices/trezor.mjs` signs with the official
       emulators of the Safe 5, Model T (2.12.5) and One (1.14.0), which run the real firmware
 - [x] Show an address on the device
-- Skipped for now (owner, 2026-12-24): the Trezor Safe 7. It needs a key exchange (X25519) that no crate here offers, so `x25519-dalek`
+- Skipped for now (owner, 2026-12-24): the Trezor Safe 7. It needs a key exchange (X25519) that no crate here offers, so it
+  would need a new crate such as `x25519-dalek`
 - Not there: macOS (needs IOKit and a Mac), a Trezor One with firmware from before 2019 (it has no WebUSB), names of tokens
   on the Ledger screen (Ledger's own servers would learn each transaction)
 
@@ -112,9 +114,10 @@ The switch was made on 2026-12-24, in the repo and on the owner's computer. `scr
 ## Working notes
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
 - Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
-- Full check: `scripts/check.sh`, about 45 s. It runs lint (Linux, Windows, macOS), unit tests and `e2e/` at the same time. Lint has its own folders,
-  such as `target/clippy`: the first run there compiles everything and takes 3 min.
-- Windows build and install: `scripts/install.sh`, about 5 min. Signed release: `scripts/release.sh`.
+- Full check: `scripts/check.sh`, about 45 s. It runs lint (Linux, Windows, macOS), unit tests, `e2e/` and `cargo audit` at the
+  same time; only the audit needs the network. Lint has its own folders, such as `target/clippy`: the first run there compiles
+  everything and takes 3 min. A change of features in a dependency rebuilds everything, over 10 min.
+- Windows build and install: `scripts/install.sh`, about 8 min. Signed release: `scripts/release.sh`.
 - If WSL cannot start Windows programs ("UtilAcceptVsock ... accept4 failed 110"), wait: it recovered by itself on 2026-12-24.
   Do not run `wsl --shutdown`: other sessions run here. Ask the owner.
 - macOS CI: `gh workflow run macos.yml`. GitHub often has no free Mac for it (about 1 in 10 works, says the owner).
