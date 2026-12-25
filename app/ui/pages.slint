@@ -6,7 +6,7 @@ export enum DevicePrompt { none, confirm, pin, passphrase }
 export struct DeviceAccount { path: string, address: string, short: string, known: bool }
 export enum AddKind { menu, create, phrase, key, watch, single, keystore }
 
-export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool }
+export struct AccountItem { id: string, name: string, address: string, kind: string, total: string, selected: bool, locked: bool, signer: string, can-sign: bool, last: bool, exposed: bool }
 export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color, logo: image, coin: bool }
 export struct GasItem { network: string, price: string, base: string, tip: string, link: string, color: color }
 export struct RequestItem { id: string, title: string, origin: string }
@@ -336,6 +336,8 @@ export component HomePage inherits Rectangle {
                 }
                 if notice != "": Notice { text: notice; ink: Theme.danger; }
                 if notice != "": Action { small: true; text: "Close this message"; clicked => { notice = ""; } }
+                // Not while the amounts are hidden: it would tell one of them.
+                if account.exposed && !Panels.private: Notice { text: "This account holds more than $10,000 and its key is on this computer. A hardware wallet protects it better."; ink: Theme.warning; }
                 if account.id != "": LinkRow { icon: false; text: "Approvals"; clicked => { root.go(Page.approvals); } }
                 if requests.length > 0: Card {
                     border-color: Theme.accent;

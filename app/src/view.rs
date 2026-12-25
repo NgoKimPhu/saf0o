@@ -775,6 +775,11 @@ fn asset(wallet: &Wallet, main: &Main, holding: &Holding) -> AssetItem {
     }
 }
 
+/// Much money behind a key that is stored on this computer.
+fn is_exposed(kind: &str, usd: f64) -> bool {
+    matches!(kind, "Phrase" | "Key") && usd > 10_000.0
+}
+
 fn account(wallet: &Wallet, main: &Main, id: &str) -> Option<AccountItem> {
     let stored = main.accounts.get(id)?;
     let address: Address = stored["address"].as_str()?.parse().ok()?;
@@ -793,6 +798,7 @@ fn account(wallet: &Wallet, main: &Main, id: &str) -> Option<AccountItem> {
         address: short(address).into(),
         kind: kind.into(),
         total: usd(total),
+        exposed: is_exposed(kind, total),
         selected: stored["active"] == true,
         locked: signer.as_ref().is_some_and(|(_, locked)| *locked),
         can_sign: can_sign(wallet, id),
@@ -1234,5 +1240,11 @@ mod tests {
     fn api_keys_in_node_addresses_stay_hidden() {
         assert_eq!(host("https://eth.example/v2/secret?key=1"), "eth.example");
         assert_eq!(host("wss://user:secret@node.example:8546"), "node.example:8546");
+    }
+
+    #[test]
+    fn much_money_behind_a_key_on_this_computer_is_pointed_out() {
+        assert!(is_exposed("Phrase", 10_001.0) && is_exposed("Key", 1e6));
+        assert!(!is_exposed("Key", 10_000.0) && !is_exposed("Ledger", 1e6) && !is_exposed("Watching", 1e6));
     }
 }
