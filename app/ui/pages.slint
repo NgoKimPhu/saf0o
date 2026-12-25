@@ -36,7 +36,7 @@ export struct Upgrade { id: string, name: string, keys: [KeyItem], known: bool, 
 export struct SignerItem { id: string, name: string }
 export struct EndpointItem { id: string, name: string, status: string, on: bool }
 
-export struct ContactItem { id: string, name: string, note: string, checked: bool, known: bool }
+export struct ContactItem { id: string, name: string, note: string, checked: bool, how: string, known: bool }
 export struct PartyItem { address: string, name: string, detail: string }
 export struct AllowanceItem { id: string, token: string, network: string, contract: string, spender: string, amount: string, revocable: bool }
 
@@ -1598,7 +1598,7 @@ export component ContactPage inherits VerticalLayout {
     in property <ContactItem> contact;
     in property <string> message;
     callback back();
-    callback save(string, string, string, bool);
+    callback save(string, string, string, bool, string);
     callback remove(string);
     property <bool> checked: contact.checked;
     Header { title: contact.known ? "Edit contact" : "Add a contact"; back-clicked => { root.back(); } }
@@ -1611,8 +1611,9 @@ export component ContactPage inherits VerticalLayout {
             address := Field { visible: !contact.known; height: contact.known ? 0 : self.preferred-height; label: "Address"; placeholder: "0x… or name.eth"; mono: true; text: contact.id; }
             note := Field { label: "Note"; text: contact.note; }
             Check { text: "I compared the address with another source"; checked <=> root.checked; }
+            how := Field { visible: root.checked; height: root.checked ? self.preferred-height : 0; label: "Where or how you checked it"; placeholder: "By phone, on their website"; text: contact.how; }
             if message != "": Notice { text: message; ink: Theme.danger; }
-            Action { primary: true; text: "Save"; enabled: name.text != "" && address.text != ""; clicked => { root.save(address.text, name.text, note.text, root.checked); } }
+            Action { primary: true; text: "Save"; enabled: name.text != "" && address.text != ""; clicked => { root.save(address.text, name.text, note.text, root.checked, how.text); } }
             if contact.known: Action { text: "Delete contact"; ink: Theme.danger; clicked => { root.remove(contact.id); } }
         }
     }

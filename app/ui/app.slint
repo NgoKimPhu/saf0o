@@ -103,7 +103,7 @@ export component App inherits Window {
     in property <[AllowanceItem]> allowances;
 
     callback open-contact(ContactItem, Page);
-    callback save-contact(string, string, string, bool);
+    callback save-contact(string, string, string, bool, string);
     callback remove-contact(string);
     callback refresh-allowances();
     callback revoke-allowance(string);
@@ -364,7 +364,7 @@ export component App inherits Window {
             } }
             if side == Page.contact: Enter { ContactPage {
                 width: 100%; height: 100%; contact: root.contact; message: root.in-side == true ? root.message : "";
-                back => { root.in-side = true; root.navigate(root.contact-back); } save(a, n, t, c) => { root.in-side = true; root.save-contact(a, n, t, c); } remove(id) => { root.in-side = true; root.remove-contact(id); }
+                back => { root.in-side = true; root.navigate(root.contact-back); } save(a, n, t, c, h) => { root.in-side = true; root.save-contact(a, n, t, c, h); } remove(id) => { root.in-side = true; root.remove-contact(id); }
             } }
             // The line between the panels.
             Rectangle { x: settings.left ? 0 : parent.width - 1px; width: 1px; background: Theme.border; }

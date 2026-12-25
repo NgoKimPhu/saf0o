@@ -528,12 +528,12 @@ fn connect(app: &App, ui: &Ui) {
         app.set_contact_back(back);
         ui.go(&app, Page::Contact);
     });
-    on!(on_save_contact, |ui, app, address, name, note, checked| {
+    on!(on_save_contact, |ui, app, address, name, note, checked, how| {
         let (wallet, found, known) = (ui.wallet.clone(), ui.find_address(&address), app.get_contact().known);
         let work = async move {
             let id = found.await?;
-            wallet.save_contact(&id, &name, &note, checked, known)?;
-            Ok(ContactItem { known: true, id: id.as_str().into(), name, note, checked })
+            wallet.save_contact(&id, &name, &note, checked.then_some(how.as_str()), known)?;
+            Ok(ContactItem { known: true, id: id.as_str().into(), name, note, checked, how })
         };
         ui.run(work, move |ui, app, contact| match saf0o_core::ens::is_name(&address) {
             // Show the address that was found, so the user can check it.
@@ -1623,7 +1623,9 @@ mod pictures {
                 tokio::time::sleep(Duration::from_millis(200)).await;
             };
             for (address, name) in [(to, "Bank"), (Address::repeat_byte(0x33), "Alice")] {
-                ui.wallet.save_contact(&address.to_string(), name, "", name == "Bank", false).expect("contact");
+                ui.wallet
+                    .save_contact(&address.to_string(), name, "", (name == "Bank").then_some("By phone"), false)
+                    .expect("contact");
             }
             let change = |token, gain, amount| saf0o_core::simulate::Change { token, item: None, gain, amount };
             let token = saf0o_core::operation::Token { symbol: "USDC".into(), decimals: 6 };

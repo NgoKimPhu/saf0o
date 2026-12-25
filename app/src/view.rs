@@ -12,6 +12,7 @@ use saf0o_core::{
     ambire::key_change,
     assets::{Holding, format_units},
     chains::Status,
+    contacts::Provenance,
     hardware::Prompt,
     history::{Record, State, paid_fee},
     insight::{self, Facts, Gap, Level, Standing},
@@ -1135,7 +1136,11 @@ pub fn refresh(app: &App, wallet: &Wallet) {
             id: contact.address.into(),
             name: contact.name.into(),
             note: contact.note.into(),
-            checked: contact.provenance != saf0o_core::contacts::Provenance::Saved,
+            checked: contact.provenance != Provenance::Saved,
+            how: match contact.provenance {
+                Provenance::Saved => SharedString::new(),
+                Provenance::VerifiedOutOfBand { note, .. } => note.into(),
+            },
             known: true,
         })
         .collect();
