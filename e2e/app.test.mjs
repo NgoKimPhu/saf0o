@@ -12,7 +12,7 @@ import { chain, electron, listen, pause, pointAt, until } from './node.mjs'
 const WebSocket = electron('ws')
 const { Transaction, MaxUint256, verifyMessage, verifyTypedData } = electron('ethers')
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
-// Places in the review, in a window of 425 by 900.
+// Places in the review, in a window of 425 by 900, without the line of MetaSleuth, which is off in this profile.
 const [NONCE, INCREASE] = [[240, 544], [381, 544]]
 // The fake token has 6 decimals.
 const [LIMIT, SET_LIMIT, WARNINGS_READ] = [[150, 548], [372, 548], [60, 808]]
@@ -43,7 +43,7 @@ const APPROVE = [320, 861]
 before(async () => {
   directory = await mkdtemp(path.join(tmpdir(), 'saf0o-app-'))
   server = await listen()
-  account = execFileSync(target('examples/headless'), [directory], { input: `account ${WATCHED}\nimport-key ${KEY} ${PASSWORD}\nsave\n` }).toString()
+  account = execFileSync(target('examples/headless'), [directory], { input: `account ${WATCHED}\nimport-key ${KEY} ${PASSWORD}\nset metasleuthLabels false\nsave\n` }).toString()
   account = JSON.parse(account.split('\n')[2])
   const file = path.join(directory, 'state.json')
   await writeFile(file, JSON.stringify(pointAt(JSON.parse(await readFile(file)), server)))

@@ -585,8 +585,8 @@ impl Wallet {
             }
             let wallet = self.clone();
             tokio::spawn(async move {
-                let (explorer, labels) = wallet
-                    .read(|main| (main.is_on("etherscanReputation", true), main.is_on("metasleuthLabels", false)));
+                let (explorer, labels) =
+                    wallet.read(|main| (main.is_on("etherscanReputation", true), main.is_on("metasleuthLabels", true)));
                 let explorer = explorer.then(|| wallet.secrets.get(ETHERSCAN));
                 let facts = wallet.insights.look_up(chain, account, address, explorer, labels).await;
                 let time = if facts.has_gap() { KEEP_FAILED } else { KEEP };

@@ -1079,7 +1079,7 @@ fn settings(main: &Main, shortcut: &Value) -> Settings {
         notify: on("transactionNotifications", true),
         remember: on("rememberRecentRecipients", false),
         etherscan: on("etherscanReputation", true),
-        metasleuth: on("metasleuthLabels", false),
+        metasleuth: on("metasleuthLabels", true),
         ..Settings::default()
     }
 }

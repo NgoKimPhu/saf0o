@@ -475,13 +475,12 @@ test('switching to an unconnected account offers to connect it', async () => {
   await wallet.command(`account ${account}`)
 })
 
-test('a review names the contract, explains the call and warns about a flagged address', async () => {
+test('a review names the contract, explains the call and warns about a flagged address without setup', async () => {
   const target = '0x' + '5a'.repeat(20)
   const { Interface } = electron('ethers')
   const contract = new Interface(['function stake(address pool, uint256 shares)'])
   chain.code[target] = '0x60'
   await wallet.command('service-key etherscan ABCDEFGHIJKLMNOP1234')
-  await wallet.command('set metasleuthLabels true')
   web.replies = {
     'sourcify.dev/server/v2/contract/1/': { match: 'match', abi: JSON.parse(contract.formatJson()), compilation: { name: 'Staking' } },
     'api.etherscan.io/v2/api': ({ action }) => ({ status: '0', message: action === 'txlist' ? 'No transactions found' : 'NOTOK', result: action === 'txlist' ? [] : 'Max rate limit reached' }),
