@@ -997,9 +997,9 @@ fn approvals(operation: &Operation) -> Vec<ApprovalItem> {
     operation.actions().enumerate().filter_map(item).collect()
 }
 
-/// Whether each word of the filter is in the name, the address or the kind of the account.
-fn matches(account: &AccountItem, filter: &str) -> bool {
-    let texts = [&account.name, &account.id, &account.kind].map(|text| text.to_lowercase());
+/// Whether each word of the filter is in one of the texts.
+fn matches<const N: usize>(texts: [&SharedString; N], filter: &str) -> bool {
+    let texts = texts.map(|text| text.to_lowercase());
     filter.to_lowercase().split_whitespace().all(|word| texts.iter().any(|text| text.contains(word)))
 }
 
@@ -1017,7 +1017,8 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         app.set_managed(managed.clone());
     }
     let filter = app.get_account_filter();
-    app.set_choices(model(accounts.iter().filter(|account| matches(account, &filter)).cloned()));
+    let fits = |account: &&AccountItem| matches([&account.name, &account.id, &account.kind], &filter);
+    app.set_choices(model(accounts.iter().filter(fits).cloned()));
     app.set_accounts(model(accounts));
     let signers = wallet.signers.list().into_iter().filter(|signer| signer.kind == saf0o_core::signers::Kind::Seed);
     app.set_signers(model(signers.map(|signer| {
@@ -1034,7 +1035,11 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     holdings.retain(|holding| main.chain(holding.chain).is_some_and(|chain| chain.on));
     let worth = |holding: &Holding| holding.usd().unwrap_or(-1.0);
     holdings.sort_by(|a, b| worth(b).total_cmp(&worth(a)).then_with(|| a.symbol.cmp(&b.symbol)));
-    app.set_assets(model(holdings.iter().map(|holding| asset(wallet, &main, holding))));
+    let assets: Vec<_> = holdings.iter().map(|holding| asset(wallet, &main, holding)).collect();
+    let filter = app.get_asset_filter();
+    let fits = |asset: &&AssetItem| matches([&asset.name, &asset.symbol, &asset.network], &filter);
+    app.set_found_assets(model(assets.iter().filter(fits).cloned()));
+    app.set_assets(model(assets));
     let chosen = holdings.iter().find(|holding| app.get_asset() == asset_key(holding).as_str());
     app.set_chosen(chosen.map(|holding| asset(wallet, &main, holding)).unwrap_or_default());
 
@@ -1089,6 +1094,9 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     if in_side(Page::Send) {
         app.set_parties(model(parties(&main, &contacts, &selected)));
     }
+    let filter = app.get_contact_filter();
+    let fits = |contact: &&ContactItem| matches([&contact.name, &contact.id, &contact.note], &filter);
+    app.set_found_contacts(model(contacts.iter().filter(fits).cloned()));
     app.set_contacts(model(contacts));
     if app.get_page() == Page::Approvals
         && let Ok(account) = selected.parse()
@@ -1185,19 +1193,15 @@ mod tests {
     }
 
     #[test]
-    fn accounts_are_found_by_every_word_in_any_order() {
-        let account = AccountItem {
-            name: "Hot Savings".into(),
-            id: "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045".into(),
-            kind: "Ledger".into(),
-            ..AccountItem::default()
-        };
+    fn lists_are_searched_by_every_word_in_any_order() {
+        let texts = ["Hot Savings", "0xd8dA6BF26964aF9D7eEd9e03E53415D37aA96045", "Ledger"].map(SharedString::from);
+        let matches = |filter| matches(texts.each_ref(), filter);
         // An address pasted in small letters, a part from its middle, and words from different places.
         for found in ["", "  ", "savings hot", "0xd8da6bf26964af9d7eed9e03e53415d37aa96045", "e53415", "ledger sav"] {
-            assert!(matches(&account, found), "{found}");
+            assert!(matches(found), "{found}");
         }
         for other in ["trezor", "hot trezor", "0xd9"] {
-            assert!(!matches(&account, other), "{other}");
+            assert!(!matches(other), "{other}");
         }
     }
 

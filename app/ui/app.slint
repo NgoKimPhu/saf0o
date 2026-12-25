@@ -56,6 +56,10 @@ export component App inherits Window {
     in property <[AccountItem]> accounts;
     in property <[AccountItem]> choices;
     in-out property <string> account-filter;
+    in property <[AssetItem]> found-assets;
+    in-out property <string> asset-filter;
+    in property <[ContactItem]> found-contacts;
+    in-out property <string> contact-filter;
     in-out property <AccountItem> managed;
     in property <[Upgrade]> upgrades;
     in property <[SignerItem]> signers;
@@ -259,7 +263,7 @@ export component App inherits Window {
                 import => { root.in-side = false; root.import-profile(true); } skip => { root.in-side = false; root.import-profile(false); }
             } }
             if page == Page.balances: Enter { BalancesPage {
-                width: 100%; height: 100%; account: root.account; assets: root.assets;
+                width: 100%; height: 100%; account: root.account; assets: root.found-assets; find(text) => { root.asset-filter = text; root.refresh(); }
                 go(page) => { root.navigate(page); } send(key) => { root.in-side = true; root.send(key); }
             } }
         }
@@ -348,7 +352,7 @@ export component App inherits Window {
                 go(page) => { root.in-side = true; root.navigate(page); } add(i, address) => { root.in-side = true; root.add-token(i, address); }
             } }
             if side == Page.contacts: Enter { ContactsPage {
-                width: 100%; height: 100%; contacts: root.contacts; message: root.in-side == true ? root.message : ""; files(save) => { root.in-side = true; root.contact-files(save); }
+                width: 100%; height: 100%; contacts: root.found-contacts; any: root.contacts.length > 0; find(text) => { root.contact-filter = text; root.refresh(); } message: root.in-side == true ? root.message : ""; files(save) => { root.in-side = true; root.contact-files(save); }
                 go(page) => { root.in-side = true; root.navigate(page); } open(contact) => { root.in-side = true; root.open-contact(contact, Page.contacts); }
             } }
             if side == Page.backup: Enter { BackupPage {

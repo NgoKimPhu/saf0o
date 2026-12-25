@@ -161,13 +161,27 @@ component AssetRow inherits Pressable {
     }
 }
 
+/// Above a list. Says so when nothing in the list matches.
+component SearchBox inherits VerticalLayout {
+    in property <string> placeholder;
+    in property <bool> none;
+    callback find(string);
+    padding: 8px; padding-left: 16px; padding-right: 16px; spacing: 16px; vertical-stretch: 0;
+    field := Field { placeholder: root.placeholder; edited => { root.find(self.text); } }
+    if none: Muted { text: field.text == "" ? "Nothing here yet" : "Nothing matches"; horizontal-alignment: center; }
+    if none: Rectangle { vertical-stretch: 1; }
+}
+
 export component BalancesPage inherits VerticalLayout {
     in property <AccountItem> account;
     in property <[AssetItem]> assets;
     callback go(Page);
     callback send(string);
+    callback find(string);
+    init => { root.find(""); }
     Header { title: "Balances"; closable: false; back-clicked => { root.go(Page.home); } }
-    ListView {
+    SearchBox { placeholder: "Find a token or a network"; none: assets.length == 0; find(text) => { root.find(text); } }
+    if assets.length > 0: ListView {
         vertical-stretch: 1;
         for asset in assets: HorizontalLayout { padding-left: 8px; padding-right: 8px; AssetRow { asset: asset; enabled: account.can-sign; clicked => { root.send(asset.key); } } }
     }
@@ -1502,11 +1516,16 @@ export component BackupPage inherits VerticalLayout {
 export component ContactsPage inherits VerticalLayout {
     in property <string> message;
     callback files(bool);
+    /// The contacts that match what the user typed.
     in property <[ContactItem]> contacts;
+    in property <bool> any;
+    callback find(string);
+    init => { root.find(""); }
     callback go(Page);
     callback open(ContactItem);
     Header { title: "Contacts"; back-clicked => { root.go(Page.control); } Action { small: true; y: 13px; text: "Add"; clicked => { root.open({}); } } }
-    if contacts.length == 0: VerticalLayout { padding: 24px; Muted { text: "Give an address a name to see that name in every review"; horizontal-alignment: center; wrap: word-wrap; } Rectangle {} }
+    if any: SearchBox { placeholder: "Find a name, an address or a note"; none: contacts.length == 0; find(text) => { root.find(text); } }
+    if !any: VerticalLayout { padding: 24px; Muted { text: "Give an address a name to see that name in every review"; horizontal-alignment: center; wrap: word-wrap; } Rectangle {} }
     if contacts.length > 0: ListView {
         vertical-stretch: 1;
         for contact in contacts: Pressable {
@@ -1524,7 +1543,7 @@ export component ContactsPage inherits VerticalLayout {
     HorizontalLayout {
         padding: 14px; spacing: 10px;
         Action { small: true; text: "Import a file"; horizontal-stretch: 1; clicked => { root.files(false); } }
-        Action { small: true; text: "Export to a file"; horizontal-stretch: 1; enabled: contacts.length > 0; clicked => { root.files(true); } }
+        Action { small: true; text: "Export to a file"; horizontal-stretch: 1; enabled: any; clicked => { root.files(true); } }
     }
 }
 
