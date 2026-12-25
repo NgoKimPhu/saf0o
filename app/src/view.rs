@@ -434,12 +434,29 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
         view.locked = view.signs && !view.watch && signer_of(wallet, signer).is_some_and(|(_, locked)| locked);
         if let Some(holder) = wallet.holder(signer).filter(|_| view.signs) {
             view.button = format!("Sign on the {}", holder.kind.name()).into();
+            if matches!(request.kind, Kind::TypedData(_)) {
+                let notes: Vec<SharedString> = view.notes.iter().chain([typed_data_note(holder.kind).into()]).collect();
+                view.notes = model(notes);
+            }
         }
         if view.watch {
             view.problem = "This account is only watched, so it cannot sign".into();
         }
     }
     view
+}
+
+/// A device cannot always show what it signs, and then only this screen can.
+fn typed_data_note(kind: saf0o_core::hardware::Kind) -> &'static str {
+    match kind {
+        saf0o_core::hardware::Kind::Ledger => {
+            "The Ledger shows only two codes for this data, not its content. Check every value here first."
+        }
+        saf0o_core::hardware::Kind::Trezor => {
+            "The Trezor can shorten this data. Choose \"Show full message\" on it. A Trezor One shows only two codes, \
+             so check every value here first."
+        }
+    }
 }
 
 fn publication(main: &Main, job: &saf0o_core::publish::Job) -> PublicationItem {
