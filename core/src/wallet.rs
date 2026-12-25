@@ -317,6 +317,11 @@ impl Wallet {
         self.emit(Event::Changed);
     }
 
+    /// Declines every request. One the user approved goes on: it may be signed already.
+    pub fn decline_all(&self) {
+        self.requests.open().iter().for_each(|id| self.decline(id));
+    }
+
     pub fn revoke_access(&self, account: &str, origin_id: &str) {
         self.update(|main| {
             if let Some(granted) = main.permissions.get_mut(&account.to_lowercase()) {

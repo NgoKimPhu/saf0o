@@ -292,7 +292,12 @@ export component HomePage inherits Rectangle {
     callback revoke(string);
     callback select(string);
     callback manage();
+    callback decline-all();
     property <bool> choosing;
+    /// The user clicked once and must confirm.
+    property <bool> declining;
+    property <int> pending: requests.length;
+    changed pending => { declining = false; }
     property <bool> receiving;
     VerticalLayout {
         AccountBar { account: account; left: left; choosing <=> root.choosing; side-open <=> root.side-open; copy => { root.copy(); } }
@@ -337,6 +342,7 @@ export component HomePage inherits Rectangle {
                     VerticalLayout {
                         padding: 8px; spacing: 6px;
                         HorizontalLayout { padding: 6px; Heading { text: "REQUESTS"; horizontal-stretch: 1; } Muted { text: requests.length + " pending"; } }
+                        if requests.length > 1: Action { small: true; ink: Theme.danger; text: declining ? "Decline all " + requests.length + ", sure?" : "Decline all"; clicked => { if (declining) { root.decline-all(); } declining = !declining; } }
                         for request in requests: Pressable {
                             label: "Review: " + request.title; height: 54px; border-radius: 8px;
                             background: self.hovered ? Theme.hover : transparent; border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : Theme.border;

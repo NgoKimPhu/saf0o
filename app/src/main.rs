@@ -830,6 +830,7 @@ fn connect(app: &App, ui: &Ui) {
         }
         ui.go(&app, Page::Home);
     });
+    on!(on_decline_all, |ui, _app| ui.wallet.decline_all());
     on!(on_set_fee, |ui, app, max, priority, gas, nonce| {
         let parsed = (|| {
             let max = gwei(&max)?;

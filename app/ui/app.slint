@@ -148,6 +148,7 @@ export component App inherits Window {
     callback watch(string, string);
     callback approve(string, bool);
     callback decline(bool);
+    callback decline-all();
     callback set-fee(string, string, string, string);
     callback link(string);
     callback replace(string, bool);
@@ -231,7 +232,7 @@ export component App inherits Window {
                 account: root.account; choices: root.choices; find(text) => { root.account-filter = text; root.refresh(); } assets: root.assets; requests: root.requests; activity: root.activity; apps: root.apps; unlocked: root.unlocked; notice <=> root.notice;
                 update: root.update; busy: root.busy; message: root.in-side == false ? root.message : ""; install => { root.in-side = false; root.install-update(); } skip => { root.in-side = false; root.skip-update(); }
                 side-open <=> root.side-open; left: root.settings.left; gas: root.gas; gas-network <=> root.gas-network; networks: root.network-names.length; code: root.receive-code;
-                go(page) => { root.in-side = false; root.navigate(page); } open(id) => { root.in-side = false; root.open-review(id); } send(key) => { root.in-side = false; root.send(key); }
+                go(page) => { root.in-side = false; root.navigate(page); } open(id) => { root.in-side = false; root.open-review(id); } decline-all => { root.in-side = false; root.decline-all(); } send(key) => { root.in-side = false; root.send(key); }
                 load-gas(i) => { root.in-side = false; root.load-gas(i); } link(url) => { root.in-side = false; root.link(url); } receive => { root.in-side = false; root.receive(); }
                 open-record(id) => { root.in-side = false; root.record-id = id; root.navigate(Page.record); } revoke(id) => { root.in-side = false; root.revoke(id); }
                 select(id) => { root.in-side = false; root.select(id); } manage => { root.in-side = false; root.manage(root.account); }

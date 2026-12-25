@@ -99,6 +99,12 @@ impl Queue {
         self.0.lock().unwrap().iter().map(|entry| entry.request.clone()).collect()
     }
 
+    /// Requests the user has not approved yet.
+    pub fn open(&self) -> Vec<String> {
+        let entries = self.0.lock().unwrap();
+        entries.iter().filter(|entry| !entry.approved).map(|entry| entry.request.id.clone()).collect()
+    }
+
     /// The request to show first. Apps wait for signatures; access questions can wait.
     pub fn next(&self) -> Option<Pending> {
         let list = self.0.lock().unwrap();
@@ -162,4 +168,26 @@ impl Queue {
 
 pub fn done() -> RpcResult {
     Ok(Value::Null)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clearing_the_queue_leaves_what_the_user_approved() {
+        let queue = Arc::new(Queue::default());
+        let request = |id: &str| Pending {
+            id: id.into(),
+            account: String::new(),
+            origin_id: String::new(),
+            origin: String::new(),
+            chain: 1,
+            kind: Kind::WatchToken { token: Address::ZERO, symbol: String::new() },
+        };
+        let _waiters = ["a", "b", "c"].map(|id| queue.push(request(id)));
+        queue.approve("b").unwrap();
+        // The transaction of "b" may be out already. The app must hear its real result.
+        assert_eq!(queue.open(), ["a", "c"]);
+    }
 }
