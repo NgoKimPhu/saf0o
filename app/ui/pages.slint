@@ -912,6 +912,11 @@ export component ReviewPage inherits VerticalLayout {
     // The tick is only for the warnings the user saw.
     property <string> risks: review.id + review.risks;
     changed risks => { understood = false; }
+    // A click meant for the last review, or for the window that was here before, must not answer this one.
+    property <bool> settled;
+    property <string> shown: review.id;
+    changed shown => { settled = false; settling.restart(); }
+    settling := Timer { interval: 500ms; triggered => { settled = true; self.stop(); } }
     Header { title: "Review"; closable: false; back-clicked => { root.go(Page.home); } }
     ScrollView {
         vertical-stretch: 1;
@@ -962,7 +967,7 @@ export component ReviewPage inherits VerticalLayout {
                 Action { text: "Decline"; ink: Theme.danger; horizontal-stretch: 1; enabled: !busy; clicked => { root.decline(); } }
                 approve-button := Action {
                     text: busy ? "Working…" : review.editable && unset ? "Values not set yet" : review.locked && !review.access ? "Unlock and sign" : review.button; primary: true; horizontal-stretch: 2;
-                    enabled: !busy && !(review.editable && unset) && !review.watch && review.problem == "" && (review.warnings.length == 0 || understood) && (!review.locked || review.access || root.password != "");
+                    enabled: settled && !busy && !(review.editable && unset) && !review.watch && review.problem == "" && (review.warnings.length == 0 || understood) && (!review.locked || review.access || root.password != "");
                     clicked => { root.approve(root.password, understood); root.password = ""; }
                 }
             }

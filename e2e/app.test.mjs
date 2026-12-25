@@ -133,6 +133,25 @@ test('the nonce and the permit amount the user sets are the ones that get signed
   assert.equal(verifyTypedData(domain, types, { ...message, value: 50_000_000n }, result).toLowerCase(), account)
 })
 
+test('a second click does not answer the request that comes next', { timeout: 15000 }, async () => {
+  const first = request('personal_sign', ['first', account])
+  await pause(800)
+  let answered = false
+  const second = request('personal_sign', ['second', account])
+  second.then(() => (answered = true))
+  xdo('mousemove', '--window', window, ...APPROVE)
+  await pause(60)
+  xdo('click', '1')
+  await first
+  await pause(150)
+  xdo('click', '1')
+  await pause(200)
+  assert.equal(answered, false, 'nobody could have read it')
+  await pause(400)
+  xdo('click', '1')
+  assert.equal(verifyMessage('second', (await second).result).toLowerCase(), account)
+})
+
 test('a request is never hidden behind the control panel', { timeout: 15000 }, async () => {
   // In a narrow window the control panel covers the wallet, so it must give way.
   await click(28, 32)
