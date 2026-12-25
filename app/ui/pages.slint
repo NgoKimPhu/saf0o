@@ -582,6 +582,8 @@ export component AddPage inherits VerticalLayout {
     callback import-phrase(string, string, string);
     callback import-key(string, string, string);
     callback watch(string, string);
+    // Nobody writes for ten minutes. A new secret must not stay on the screen of an empty chair.
+    Timer { interval: 600s; running: kind == AddKind.create || kind == AddKind.single; triggered => { phrase = ""; kind = AddKind.menu; } }
     Header {
         title: kind == AddKind.menu ? "Add account" : kind == AddKind.create ? "New recovery phrase" : kind == AddKind.phrase ? "Import phrase" : kind == AddKind.key ? "Import private key" : kind == AddKind.single ? "New private key" : kind == AddKind.keystore ? "Import keystore file" : "Watch address";
         back-clicked => { if (kind == AddKind.menu) { root.go(Page.accounts); } else { kind = AddKind.menu; phrase = ""; } }
