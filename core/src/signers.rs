@@ -144,6 +144,8 @@ impl Signers {
     pub fn open(profile: &Path) -> io::Result<Self> {
         let directory = profile.join("signers");
         fs::create_dir_all(&directory)?;
+        #[cfg(unix)]
+        fs::set_permissions(&directory, std::os::unix::fs::PermissionsExt::from_mode(0o700))?;
         let mut list = Vec::new();
         for entry in fs::read_dir(&directory)? {
             let path = entry?.path();
@@ -358,6 +360,13 @@ mod tests {
         let profile = profile();
         let signers = Signers::open(&profile).unwrap();
         let added = signers.add(Secret::Keys(vec![[7; 32]]), PASSWORD).unwrap();
+        #[cfg(unix)]
+        {
+            // Other users of this computer must not even see which keys exist.
+            let mode = |path: PathBuf| std::os::unix::fs::MetadataExt::mode(&fs::metadata(path).unwrap()) & 0o777;
+            assert_eq!(mode(profile.join("signers")), 0o700);
+            assert_eq!(mode(profile.join(format!("signers/{}.json", added.id))), 0o600);
+        }
         assert!(signers.add(Secret::Keys(vec![[7; 32]]), PASSWORD).is_err());
         let address = added.addresses[0].parse().unwrap();
         assert_eq!(signers.with_key(address, Key::address).unwrap(), address);
