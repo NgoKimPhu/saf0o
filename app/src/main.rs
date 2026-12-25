@@ -1160,6 +1160,9 @@ fn connect(app: &App, ui: &Ui) {
     on!(on_set_endpoint, |ui, app, id, on| {
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, Some(on))
     });
+    on!(on_move_endpoint, |ui, app, id, up| {
+        ui.wallet.move_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, up)
+    });
     on!(on_remove_endpoint, |ui, app, id| {
         ui.wallet.change_endpoint(app.get_network().id.parse().unwrap_or_default(), &id, None)
     });

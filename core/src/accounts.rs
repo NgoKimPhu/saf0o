@@ -171,6 +171,15 @@ impl Wallet {
         });
     }
 
+    /// Moves an RPC address one place up or down. The first one that works is used.
+    pub fn move_endpoint(self: &Arc<Self>, chain: u64, endpoint: &str, up: bool) {
+        self.change_chains(|main| {
+            if let Some(chain) = main.networks.ethereum.get_mut(&chain.to_string()) {
+                move_entry(&mut chain.connection.endpoints, endpoint, up);
+            }
+        });
+    }
+
     /// Shows a token from now on, also while its balance is zero elsewhere.
     pub async fn add_token(&self, chain: u64, address: &str) -> RpcResult<()> {
         self.add_tokens(&[(chain, parse_address(address)?)]).await
@@ -245,6 +254,14 @@ impl Wallet {
     }
 }
 
+fn move_entry(endpoints: &mut [Endpoint], id: &str, up: bool) {
+    let Some(at) = endpoints.iter().position(|entry| entry.id == id) else { return };
+    let other = if up { at.checked_sub(1) } else { Some(at + 1) };
+    if let Some(other) = other.filter(|other| *other < endpoints.len()) {
+        endpoints.swap(at, other);
+    }
+}
+
 fn account(address: Address, name: &str, kind: &str, signer: Option<&str>) -> Value {
     let name = if name.trim().is_empty() { "Account" } else { name.trim() };
     json!({ "id": id(address), "address": id(address), "name": name, "lastSignerType": kind,
@@ -300,5 +317,18 @@ mod tests {
         wallet.remove_account(&signer.addresses[0]).unwrap();
         assert!(wallet.signers.list().is_empty());
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_first_node_is_the_one_the_user_moved_there() {
+        let mut nodes = [1, 2, 3].map(|id| Endpoint::custom(id, "https://node.example"));
+        let order = |nodes: &[Endpoint]| nodes.iter().map(|node| node.id.clone()).collect::<Vec<_>>().join(" ");
+        move_entry(&mut nodes, "rpc-3", true);
+        move_entry(&mut nodes, "rpc-3", true);
+        assert_eq!(order(&nodes), "rpc-3 rpc-1 rpc-2");
+        // At the ends nothing falls out.
+        move_entry(&mut nodes, "rpc-3", true);
+        move_entry(&mut nodes, "rpc-2", false);
+        assert_eq!(order(&nodes), "rpc-3 rpc-1 rpc-2");
     }
 }

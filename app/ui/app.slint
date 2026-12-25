@@ -191,6 +191,7 @@ export component App inherits Window {
     callback open-network(NetworkItem);
     callback add-endpoint(string);
     callback set-endpoint(string, bool);
+    callback move-endpoint(string, bool);
     callback remove-endpoint(string);
     callback add-token(int, string);
     in property <[TokenItem]> tokens;
@@ -340,7 +341,7 @@ export component App inherits Window {
             } }
             if side == Page.network: Enter { NetworkPage {
                 width: 100%; height: 100%; form <=> root.network-form; change(form) => { root.in-side = true; root.change-network(form); } delete => { root.in-side = true; root.remove-network(); } name: root.network.name; endpoints: root.endpoints; message: root.in-side == true ? root.message : ""; busy: root.busy;
-                go(page) => { root.in-side = true; root.navigate(page); } add(url) => { root.in-side = true; root.add-endpoint(url); } toggled(id, on) => { root.in-side = true; root.set-endpoint(id, on); } remove(id) => { root.in-side = true; root.remove-endpoint(id); }
+                go(page) => { root.in-side = true; root.navigate(page); } add(url) => { root.in-side = true; root.add-endpoint(url); } toggled(id, on) => { root.in-side = true; root.set-endpoint(id, on); } remove(id) => { root.in-side = true; root.remove-endpoint(id); } move(id, up) => { root.in-side = true; root.move-endpoint(id, up); }
             } }
             if side == Page.token: Enter { TokenPage {
                 width: 100%; height: 100%; tokens: root.tokens; found <=> root.found-tokens; alchemy-key: root.settings.alchemy-key; remove(token) => { root.in-side = true; root.remove-token(token); } find => { root.in-side = true; root.find-tokens(); } add-found => { root.in-side = true; root.add-found(); } set-key(key) => { root.in-side = true; root.set-key("alchemy", key); } networks: root.network-names; message: root.in-side == true ? root.message : ""; busy: root.busy;

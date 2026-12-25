@@ -1352,15 +1352,19 @@ export component NetworkPage inherits VerticalLayout {
     callback add(string);
     callback toggled(string, bool);
     callback remove(string);
+    callback move(string, bool);
     Header { title: name; back-clicked => { root.go(Page.networks); } }
     ScrollView {
         vertical-stretch: 1;
         VerticalLayout {
             padding: 20px; spacing: 16px; alignment: start;
             Paragraph { text: "The first one that works is used. The others take over when it fails."; }
-            for endpoint in endpoints: HorizontalLayout {
-                spacing: 12px; height: 46px;
+            for endpoint[i] in endpoints: HorizontalLayout {
+                spacing: 4px; height: 46px;
                 Toggle { text: endpoint.name; detail: endpoint.status; checked: endpoint.on; horizontal-stretch: 1; toggled(on) => { root.toggled(endpoint.id, on); } }
+                Rectangle { width: 8px; }
+                VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: Glyph.chevron-up; label: "Move up " + endpoint.name; enabled: i > 0; clicked => { root.move(endpoint.id, true); } } }
+                VerticalLayout { alignment: center; IconButton { width: 30px; height: 36px; glyph: Glyph.chevron-down; label: "Move down " + endpoint.name; enabled: i < endpoints.length - 1; clicked => { root.move(endpoint.id, false); } } }
                 VerticalLayout { alignment: center; Action { small: true; text: "✕"; label: "Remove " + endpoint.name; clicked => { root.remove(endpoint.id); } } }
             }
             url := Field { label: "Add an RPC address"; placeholder: "https://…"; mono: true; accepted => { root.add(self.text); } }
