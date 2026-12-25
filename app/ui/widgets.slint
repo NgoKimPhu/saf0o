@@ -2,6 +2,8 @@
 export global Theme {
     out property <color> bg: #08090c;
     out property <color> card: #0c0e14;
+    /// Boxes with text on the background of a panel. They let what is behind the window through as the panel does.
+    out property <color> box: glass == 0 ? #0b0d13 : #0a0c1261;
     out property <color> footer: #0d1019;
     out property <color> border: #262d38;
     out property <color> hover: #ffffff0d;
@@ -306,7 +308,7 @@ export component Check inherits Pressable {
 export component Card inherits Rectangle {
     /// For a card that covers other things.
     in property <bool> solid;
-    border-width: 1px; border-color: Theme.border; border-radius: 10px; background: solid || Theme.glass == 0 ? #0b0d13 : #0a0c1261;
+    border-width: 1px; border-color: Theme.border; border-radius: 10px; background: solid ? #0b0d13 : Theme.box;
 }
 
 export component Choice inherits HorizontalLayout {

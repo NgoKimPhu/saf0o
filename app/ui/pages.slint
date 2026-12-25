@@ -104,7 +104,7 @@ component AccountRow inherits Pressable {
     height: 60px; border-radius: 8px;
     border-width: self.focused ? 2px : 1px;
     border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
-    background: account.selected ? Theme.selected : self.hovered ? #171a20 : #0c0e14;
+    background: account.selected ? (Theme.glass == 0 ? Theme.selected : Theme.selected.with-alpha(0.7)) : self.hovered ? (Theme.glass == 0 ? #171a20 : Theme.hover) : Theme.box;
     HorizontalLayout {
         padding: 10px; padding-left: 12px; padding-right: 12px + room; spacing: 12px;
         VerticalLayout {
@@ -307,6 +307,8 @@ export component HomePage inherits Rectangle {
     VerticalLayout {
         AccountBar { account: account; left: left; choosing <=> root.choosing; side-open <=> root.side-open; copy => { root.copy(); } }
         ScrollView {
+            // The list of accounts is clear and takes this place.
+            visible: !choosing;
             vertical-stretch: 1;
             VerticalLayout {
                 padding: 8px; spacing: 12px; alignment: start;
@@ -427,7 +429,6 @@ export component HomePage inherits Rectangle {
     // The list of accounts, under the bar.
     if choosing: Enter {
         y: 64px; height: root.height - 64px;
-        Backdrop { solid: true; }
         TouchArea {}
         init => { root.find(""); filter.grab(); }
         FocusScope {
@@ -897,7 +898,7 @@ export component ReviewPage inherits VerticalLayout {
         }
     }
     Rectangle {
-        background: Theme.footer;
+        background: Theme.glass == 0 ? Theme.footer : Theme.box;
         height: footer.preferred-height;
         Divider { y: 0; }
         footer := VerticalLayout {
