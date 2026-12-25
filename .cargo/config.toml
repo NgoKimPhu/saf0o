@@ -1,0 +1,3 @@
+# Cargo picks no crate version younger than this, as AGENTS.md asks for new crates.
+[registry]
+global-min-publish-age = "14 days"
