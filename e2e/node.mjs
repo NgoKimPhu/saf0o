@@ -14,6 +14,7 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 const AMBIRE_CODE = readFileSync(path.join(import.meta.dirname, 'ambire-code.hex'), 'utf8').trim()
 
 export const chain = {}
+const known = new Set()
 export const reset = () =>
   Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: { '0x5a7fc11397e9a8ad41bf10bf13f22b0a63f96f6d': AMBIRE_CODE }, estimate: '0x5208', refuse: null, mined: [], receipts: {}, noReceipts: false, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
 reset()
@@ -80,10 +81,14 @@ const answer = (method, params) => {
     case 'eth_simulateV1':
       if (!chain.simulate) throw { code: -32601, message: 'no such method' }
       return [{ calls: params[0].blockStateCalls[0].calls.map(chain.simulate) }]
-    case 'eth_sendRawTransaction':
+    case 'eth_sendRawTransaction': {
+      // The wallet sends a refused transaction again later, which can be in the middle of another test.
+      const again = known.has(params[0])
+      known.add(params[0])
       if (chain.refuse) throw { code: -32000, message: chain.refuse }
-      chain.mined.push(params[0])
+      if (!again) chain.mined.push(params[0])
       return keccak256(params[0])
+    }
     case 'eth_getTransactionReceipt':
       if (chain.noReceipts) throw { code: -32602, message: 'Archive requests require a personal token' }
       return receiptOf(params[0])
