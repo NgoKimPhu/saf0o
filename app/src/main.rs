@@ -1408,11 +1408,39 @@ fn gas_text(fee: U256) -> String {
     if gwei < 9.95 { format!("{gwei:.1}") } else { format!("{gwei:.0}") }
 }
 
+/// Finds out that the user works in another window than the panel.
+#[derive(Default)]
+struct Watch {
+    focused: bool,
+    /// The window the user worked in when the panel opened.
+    start: usize,
+}
+
+impl Watch {
+    /// Windows does not always give the focus to a panel that opens by itself, for example for the request of an app. It
+    /// must stay then, until the user clicks or goes to another window.
+    fn left(&mut self, ours: bool, window: usize, clicked: bool) -> bool {
+        if ours {
+            self.focused = true;
+            return false;
+        }
+        if self.focused {
+            return true;
+        }
+        if self.start == 0 {
+            // A click until now is the one that opened the panel.
+            self.start = window;
+            return false;
+        }
+        clicked || window != 0 && window != self.start
+    }
+}
+
 /// Hides the panel when the user works in another window.
 fn watch_focus(ui: &Ui) -> slint::Timer {
     let ui = ui.clone();
     let timer = slint::Timer::default();
-    let seen = std::cell::Cell::new(false);
+    let watch = RefCell::new(Watch::default());
     let edge = std::cell::Cell::new(0);
     let placed = std::cell::Cell::new(0.0);
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(250), move || {
@@ -1421,7 +1449,7 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
         // The panel under the mouse must not come back at once after the user hid it.
         let at_edge = settings.reveal && platform::mouse_at_edge(settings.left);
         if !app.window().is_visible() {
-            seen.set(false);
+            watch.take();
             if at_edge && edge.get() == 2 {
                 ui.show();
             }
@@ -1437,15 +1465,10 @@ fn watch_focus(ui: &Ui) -> slint::Timer {
         if app.get_leaving() {
             return;
         }
-        let ours = platform::foreground_is_ours();
-        // Only after it had the focus once, and never away from an open question.
-        if ours {
-            seen.set(true);
-        } else if seen.get()
-            && app.get_settings().auto_hide
-            && app.get_page() != Page::Review
-            && app.get_pairing_code().is_empty()
-        {
+        let (ours, window, clicked) = (platform::foreground_is_ours(), platform::foreground(), platform::clicked());
+        let left = watch.borrow_mut().left(ours, window, clicked);
+        // The user compares a pairing code with the one in the browser. A review waits and is there again later.
+        if left && settings.auto_hide && app.get_pairing_code().is_empty() {
             ui.hide();
         }
     });
@@ -1803,5 +1826,31 @@ mod pictures {
             }
             let _ = slint::quit_event_loop();
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_panel_hides_when_the_user_leaves_even_if_it_never_had_the_focus() {
+        const BROWSER: usize = 1;
+        const EDITOR: usize = 2;
+        const PANEL: usize = 3;
+        // Opened by a request, without the focus. The click before belongs to the page that asked.
+        let opened = || {
+            let mut watch = Watch::default();
+            assert!(!watch.left(false, BROWSER, true));
+            assert!(!watch.left(false, BROWSER, false), "it must stay until the user does something else");
+            watch
+        };
+        assert!(opened().left(false, BROWSER, true), "a click into the same browser window");
+        assert!(opened().left(false, EDITOR, false), "another window");
+        assert!(!opened().left(false, 0, false), "Windows names no window for a moment while it switches");
+
+        let mut used = opened();
+        assert!(!used.left(true, PANEL, true), "clicks into the panel");
+        assert!(used.left(false, BROWSER, false));
     }
 }

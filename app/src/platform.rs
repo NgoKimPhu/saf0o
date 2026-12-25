@@ -30,14 +30,16 @@ pub fn open_link(url: &str) {
 
 #[cfg(not(windows))]
 pub use panel::{
-    clip, display_scale, foreground_is_ours, motion, mouse_at_edge, set_transparency, use_shortcut, work_area,
+    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency,
+    use_shortcut, work_area,
 };
 #[cfg(all(test, windows))]
 pub use system::is_key;
 pub use system::{choose_file, notify, start_with_computer, tray_icon_size};
 #[cfg(windows)]
 pub use system::{
-    clip, display_scale, foreground_is_ours, motion, mouse_at_edge, set_transparency, use_shortcut, work_area,
+    clicked, clip, display_scale, foreground, foreground_is_ours, motion, mouse_at_edge, set_transparency,
+    use_shortcut, work_area,
 };
 
 pub struct Area {
@@ -120,6 +122,18 @@ mod system {
             GetWindowThreadProcessId(GetForegroundWindow(), &mut process);
             process == GetCurrentProcessId()
         }
+    }
+
+    /// The window the user works in, or 0.
+    pub fn foreground() -> usize {
+        // SAFETY: takes nothing.
+        unsafe { GetForegroundWindow() as usize }
+    }
+
+    /// Whether the user pressed a mouse button since the last call, anywhere.
+    pub fn clicked() -> bool {
+        // SAFETY: takes plain numbers. Both buttons are asked, because each call also resets its button.
+        [VK_LBUTTON, VK_RBUTTON].map(|button| unsafe { GetAsyncKeyState(button.into()) } != 0).contains(&true)
     }
 
     fn key(code: &str) -> Option<u32> {
@@ -521,6 +535,14 @@ mod panel {
         None
     }
 
+    pub fn foreground() -> usize {
+        0
+    }
+
+    pub fn clicked() -> bool {
+        false
+    }
+
     pub fn foreground_is_ours() -> bool {
         true
     }
@@ -601,6 +623,14 @@ mod panel {
 
     pub fn display_scale() -> Option<f32> {
         screen().map(|screen| screen.backingScaleFactor() as f32)
+    }
+
+    pub fn foreground() -> usize {
+        0
+    }
+
+    pub fn clicked() -> bool {
+        false
     }
 
     pub fn foreground_is_ours() -> bool {

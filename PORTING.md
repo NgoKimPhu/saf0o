@@ -86,6 +86,8 @@ device: an owner of one must try it first. No new crate was needed.
 ## 6. App shell
 - [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.
       On macOS the transparency fades the text too, so 100 is still readable
+- [x] Hiding when the user works in another window, also during a review and when the panel never had the focus: Windows often
+      gives none to a panel that a request opened. `Watch` in `app/src/main.rs`. Only a pairing code keeps the panel open
 - [x] Gas price in the menu bar (`menubarGasPrice`, macOS only)
 - Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
 - [x] Tell the user when another app holds the shortcut
