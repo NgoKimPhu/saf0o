@@ -6,6 +6,7 @@ use std::{
     time::Duration,
 };
 
+use alloy_primitives::B256;
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::{
@@ -109,6 +110,22 @@ impl Chains {
         let offline = || RpcError::new(4901, format!("Saf0o is not connected to chain {chain}"));
         let node = self.0.lock().unwrap().get(&chain).and_then(|connection| connection.node.clone());
         node.ok_or_else(offline)?.request(method, params).await
+    }
+
+    /// The receipt of a transaction, or null. publicnode without a key refuses single receipts on Arbitrum and Optimism as an
+    /// "archive request", but gives those of the whole block. The caller checks the hash.
+    pub(crate) async fn receipt(&self, chain: u64, hash: B256) -> RpcResult {
+        let refusal = match self.request(chain, "eth_getTransactionReceipt", json!([hash])).await {
+            Err(refusal) => refusal,
+            known => return known,
+        };
+        let transaction = self.request(chain, "eth_getTransactionByHash", json!([hash])).await?;
+        if transaction["blockHash"].is_null() {
+            return Ok(Value::Null);
+        }
+        let mut receipts = self.request(chain, "eth_getBlockReceipts", json!([transaction["blockHash"]])).await?;
+        let same = |receipt: &&mut Value| receipt["transactionHash"] == json!(hash);
+        receipts.as_array_mut().and_then(|all| all.iter_mut().find(same)).map(Value::take).ok_or(refusal)
     }
 }
 

@@ -10,10 +10,9 @@ tests, then tick the item.
 - [x] Signer files the import could not read are only logged (`app/src/main.rs`, `on_import_profile`). Show them to the user.
 - [x] "Browsers cannot connect" is set as `message`, but the home screen does not show `message`.
 - [x] Approving a downgrade does not check again that the account has no active Ambire keys (saf0o: `assertRevocable`).
-- [ ] Receipts on Arbitrum and Optimism. Their default node (publicnode, without a key) refuses `eth_getTransactionReceipt` with
+- [x] Receipts on Arbitrum and Optimism. Their default node (publicnode, without a key) refuses `eth_getTransactionReceipt` with
       -32602 "Archive requests require a personal token", but answers `eth_getBlockReceipts` (tried on 2026-12-25). So
-      `check_history` in `core/src/history.rs` leaves a finished transaction pending, and the scan in `core/src/activity.rs` stops
-      with an error. The old app asked for the block's receipts instead: `git show c3200ceb deaf671d`
+      `Chains::receipt` asks for those when a single receipt is refused
 - [ ] On Windows the owner uses it since 2026-12-24. Still to try: see "Known limits" in `AGENTS.md`. Measured on
       2026-12-24 with `scripts/measure.ps1`, window open, one watched account: 8.7 MB private, 63 MB working set, 0 % CPU over
       30 s (limits: 60 MB, 0.1 % of a core). Hidden (`-Hide`): 9.2 MB private, 65 MB working set, 0 % CPU. macOS showed 0.3 % with the window open.

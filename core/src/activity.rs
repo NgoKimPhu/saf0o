@@ -283,7 +283,7 @@ impl Wallet {
                 Some(transaction) => transaction,
                 None => self.chains.request(chain, "eth_getTransactionByHash", json!([hash])).await?,
             };
-            let receipt = self.chains.request(chain, "eth_getTransactionReceipt", json!([hash])).await?;
+            let receipt = self.chains.receipt(chain, hash).await?;
             if number(&receipt["blockNumber"])? != block || field::<B256>(&receipt, "transactionHash")? != hash {
                 return Err(invalid("receipt"));
             }

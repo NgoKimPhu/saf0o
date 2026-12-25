@@ -12,11 +12,16 @@ process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
+  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, noReceipts: false, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')
 const text = (value) => '0x' + word(32) + word(value.length) + Buffer.from(value).toString('hex').padEnd(64, '0')
+const receiptOf = (hash) => {
+  const tx = chain.chain.find((tx) => tx.hash === hash)
+  if (tx) return { transactionHash: tx.hash, blockNumber: '0x' + tx.block.toString(16), status: '0x1', logs: tx.logs }
+  return chain.receipts[hash] ?? null
+}
 const answer = (method, params) => {
   switch (method) {
     case 'eth_chainId': return chain.id
@@ -26,7 +31,15 @@ const answer = (method, params) => {
       const transactions = chain.chain.filter((tx) => tx.block === number)
       return { number: params[0], hash: keccak256('0x' + word(number) + word(chain.fork)), timestamp: '0x' + Math.floor(Date.now() / 1000).toString(16), transactions }
     }
-    case 'eth_getTransactionByHash': return chain.chain.find((tx) => tx.hash === params[0]) ?? null
+    case 'eth_getTransactionByHash': {
+      const tx = chain.chain.find((tx) => tx.hash === params[0])
+      if (tx) return { ...tx, blockHash: '0x' + word(tx.block) }
+      return chain.receipts[params[0]] ? { hash: params[0], blockHash: chain.receipts[params[0]].blockHash } : null
+    }
+    case 'eth_getBlockReceipts': {
+      const others = chain.chain.filter((tx) => '0x' + word(tx.block) === params[0]).map((tx) => receiptOf(tx.hash))
+      return [...others, ...Object.values(chain.receipts).filter((receipt) => receipt.blockHash === params[0])]
+    }
     case 'eth_blockNumber': return '0x' + chain.block.toString(16)
     case 'eth_getBalance': return '0x' + chain.balance.toString(16)
     case 'eth_getTransactionCount': return '0x' + chain.nonce.toString(16)
@@ -68,11 +81,9 @@ const answer = (method, params) => {
       if (chain.refuse) throw { code: -32000, message: chain.refuse }
       chain.mined.push(params[0])
       return keccak256(params[0])
-    case 'eth_getTransactionReceipt': {
-      const tx = chain.chain.find((tx) => tx.hash === params[0])
-      if (tx) return { transactionHash: tx.hash, blockNumber: '0x' + tx.block.toString(16), status: '0x1', logs: tx.logs }
-      return chain.receipts[params[0]] ?? null
-    }
+    case 'eth_getTransactionReceipt':
+      if (chain.noReceipts) throw { code: -32602, message: 'Archive requests require a personal token' }
+      return receiptOf(params[0])
     default: throw { code: -32601, message: method }
   }
 }

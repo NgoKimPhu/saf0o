@@ -155,7 +155,7 @@ impl Wallet {
             let Ok(nonce) = self.chains.quantity(chain, "eth_getTransactionCount", sender).await else { return };
             let mut complete = true;
             for sent in &mut record.sent {
-                let receipt = self.chains.request(chain, "eth_getTransactionReceipt", json!([sent.hash])).await;
+                let receipt = self.chains.receipt(chain, sent.hash).await;
                 match receipt {
                     Ok(receipt) => sent.receipt = parse_receipt(&receipt, sent.hash),
                     Err(_) => complete = false,

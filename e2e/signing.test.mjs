@@ -124,6 +124,22 @@ test('a transaction is priced, signed, sent and followed to its receipt', async 
   assert.deepEqual(Object.fromEntries(history.map((r) => [r.sent[0].hash, r.state])), { [hash]: 'Confirmed', [hash2]: 'Failed' })
 })
 
+test('a transaction finishes on a node that gives only the receipts of whole blocks', async () => {
+  // publicnode on Arbitrum and Optimism. Without this the transaction stays pending forever.
+  chain.noReceipts = true
+  const sent = request('eth_sendTransaction', [{ to: OTHER, value: '0x77' }])
+  await review()
+  await wallet.command('approve no')
+  const hash = (await sent).result
+  const state = async () => (await wallet.command('history')).find((record) => record.sent[0].hash === hash).state
+  assert.equal(await state(), 'Pending')
+  const other = '0x' + 'ab'.repeat(32)
+  Object.assign(chain.receipts, { [other]: receipt(other, '0x0'), [hash]: receipt(hash, '0x1') })
+  chain.nonce = Transaction.from(chain.mined[0]).nonce + 1
+  chain.block++
+  await until(state, (now) => now === 'Confirmed', 1000)
+})
+
 test('nothing is signed without unlock, funds, a stable contract or the confirmation', async () => {
   chain.code[TOKEN] = '0x6001'
   chain.code[OTHER] = '0x6002'
@@ -444,6 +460,8 @@ test('payments from others are found, worthless ones are not, and replaced block
   const transfer = (amount) => ({ address: TOKEN, topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', padded(stranger), padded(account)], data: '0x' + word(amount) })
   const sent = (byte, block, fields) => ({ hash: '0x' + byte.repeat(32), block, from: stranger, to: TOKEN, value: '0x0', input: '0x', logs: [], ...fields })
   assert.equal(await wallet.command('scan'), null)
+  // As publicnode does on Arbitrum and Optimism.
+  chain.noReceipts = true
   chain.block += 60
   chain.chain = [
     sent('c1', chain.block - 40, { to: account, value: '0x5' }),
