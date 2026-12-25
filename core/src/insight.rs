@@ -596,6 +596,11 @@ impl Wallet {
             });
         }
         let Kind::Operation(operation) = &request.kind else { return };
+        let moved: HashSet<_> = operation.changes.iter().map(|change| (chain, change.token)).collect();
+        if !moved.is_empty() {
+            let wallet = self.clone();
+            tokio::spawn(async move { wallet.load_prices(moved).await });
+        }
         let unexplained = |call: &&Call| !call.data.is_empty() && Action::decode(call).is_none();
         let mut called: Vec<Address> = operation.calls.iter().filter(unexplained).filter_map(|call| call.to).collect();
         called.sort_unstable();

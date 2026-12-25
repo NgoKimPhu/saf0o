@@ -256,13 +256,27 @@ impl Wallet {
         Ok(left)
     }
 
-    /// Asks DefiLlama, then GeckoTerminal for what is missing. Only token addresses leave the computer, never
-    /// the account.
     pub async fn refresh_prices(&self) {
-        let ids: HashSet<(u64, Option<Address>)> = self.read(|main| {
+        let ids = self.read(|main| {
             let account = main.current_account().unwrap_or_default();
             main.holdings.get(&account).into_iter().flatten().map(|holding| (holding.chain, holding.token)).collect()
         });
+        self.load_prices(ids).await;
+    }
+
+    /// The last known price of an asset, which the account does not need to hold.
+    pub fn price(&self, main: &Main, account: &str, chain: u64, token: Option<Address>) -> Option<f64> {
+        let kept = price_id(chain, token).and_then(|id| self.prices.lock().unwrap().get(&id).copied());
+        // After a start only the stored holdings have prices.
+        kept.or_else(|| {
+            let mut held = main.holdings.get(&account.to_lowercase())?.iter();
+            held.find(|holding| holding.chain == chain && holding.token == token)?.price
+        })
+    }
+
+    /// Asks DefiLlama, then GeckoTerminal for what is missing. Only token addresses leave the computer, never
+    /// the account.
+    pub(crate) async fn load_prices(&self, ids: HashSet<(u64, Option<Address>)>) {
         // Quotes for Robinhood tokens were inconsistent at DefiLlama, so those come from pools.
         let first: HashSet<String> = ids
             .iter()
@@ -297,6 +311,7 @@ impl Wallet {
         if prices.is_empty() {
             return;
         }
+        self.prices.lock().unwrap().extend(prices.clone());
         self.update(|main| {
             for holding in main.holdings.values_mut().flatten() {
                 // An old price stays until a new one arrives. A wallet that is offline still shows something.

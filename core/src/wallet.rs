@@ -92,6 +92,8 @@ pub struct Wallet {
     /// Held while a transaction is signed and sent.
     pub(crate) sending: tokio::sync::Mutex<()>,
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
+    /// The last price of each asset by `price_id`, also of tokens that no account holds.
+    pub(crate) prices: Mutex<HashMap<String, f64>>,
     pub(crate) allowance_checks: Mutex<crate::allowances::Checks>,
     /// Records that were reported as slow already.
     pub(crate) slow: Mutex<HashSet<String>>,
@@ -132,6 +134,7 @@ impl Wallet {
             insights: Insights::default(),
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
+            prices: Mutex::default(),
             allowance_checks: Mutex::default(),
             slow: Mutex::default(),
             explorers: Mutex::default(),

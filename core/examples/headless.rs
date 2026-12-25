@@ -312,6 +312,10 @@ async fn main() -> std::io::Result<()> {
                     wallet.set_visible(true);
                     json!(true)
                 }
+                ["price", token] => {
+                    let account = wallet.read(|main| main.current_account()).unwrap_or_default();
+                    json!(wallet.read(|main| wallet.price(main, &account, 1, token.parse().ok())))
+                }
                 ["holdings"] => json!(wallet.holdings(&wallet.read(|main| main.current_account()).unwrap_or_default())),
                 ["requests"] => json!(wallet.requests.list().iter().map(|r| r.origin.clone()).collect::<Vec<_>>()),
                 ["answer", answer] => match first() {

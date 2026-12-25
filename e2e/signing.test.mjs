@@ -612,6 +612,18 @@ test('dRPC simulates when the node cannot, but only with a key', async () => {
   assert.deepEqual([await changes(), drpc()], [['0x9'], 2])
 })
 
+test('what a transaction brings gets a price, also a token the account never held', async () => {
+  const fresh = '0x' + '5a'.repeat(20)
+  const topics = ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', '0x' + word(OTHER), '0x' + word(account)]
+  chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [{ address: fresh, topics, data: '0x' + word(9) }] })
+  web.replies = { 'coins.llama.fi/prices/current': { coins: { [`ethereum:${fresh}`]: { price: 2.5 } } } }
+  const sent = request('eth_sendTransaction', [{ to: OTHER }])
+  assert.equal((await review()).operation.changes[0].token, fresh)
+  assert.equal(await until(() => wallet.command(`price ${fresh}`), (price) => price !== null), 2.5)
+  await wallet.command('decline')
+  await sent
+})
+
 test('a contract is created with its arguments, and the review names its address', async () => {
   assert.match(await wallet.command('deploy 0x600 0x'), /pairs/)
   assert.match(await wallet.command(`deploy 0x${'00'.repeat(49153)} 0x`), /49153 bytes/)

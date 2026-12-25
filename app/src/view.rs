@@ -381,9 +381,15 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
                         .map_or_else(|| (short(token), 0), |token| (token.symbol.clone(), token.decimals)),
                 };
                 let sign = if change.gain { "+" } else { "−" };
+                // Without its decimals an amount has no meaning, and a collectible is not worth its count.
+                let known =
+                    change.item.is_none() && change.token.is_none_or(|token| operation.tokens.contains_key(&token));
+                let price = wallet.price(main, &request.account, operation.chain, change.token).filter(|_| known);
+                let units = format_units(change.amount, decimals).parse::<f64>().unwrap_or_default();
                 Change {
                     asset: change.item.map_or(symbol.clone(), |item| format!("{symbol} #{item}")).into(),
                     amount: format!("{sign} {}", amount(change.amount, decimals, 6)).into(),
+                    usd: price.map(|price| usd(price * units)).unwrap_or_default(),
                     incoming: change.gain,
                 }
             }));
