@@ -1114,7 +1114,16 @@ fn connect(app: &App, ui: &Ui) {
     });
     on!(on_limit_approval, |ui, app, call, amount| {
         let id = app.get_review().id.to_string();
-        let Some(Kind::Operation(operation)) = ui.wallet.requests.get(&id).map(|request| request.kind) else { return };
+        let operation = match ui.wallet.requests.get(&id).map(|request| request.kind) {
+            Some(Kind::Operation(operation)) => operation,
+            Some(Kind::TypedData(permit)) => {
+                let amount = parse_units(&amount, permit.token.map_or(0, |token| token.decimals));
+                let amount = amount.ok_or_else(|| failed("Enter a valid amount"));
+                let result = amount.and_then(|amount| ui.wallet.limit_permit(&id, amount));
+                return app.set_message(result.err().map(|error| error.message.into()).unwrap_or_default());
+            }
+            _ => return,
+        };
         let decimals = view::approval_decimals(&operation, call as usize);
         let (wallet, amount) = (ui.wallet.clone(), parse_units(&amount, decimals));
         let work = async move {

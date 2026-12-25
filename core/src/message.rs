@@ -1,6 +1,6 @@
 //! Signature requests: plain messages and typed data, with what the user should know before signing.
 
-use std::sync::Arc;
+use std::{sync::Arc, time::Duration};
 
 use alloy_primitives::{Address, B256, U256, eip191_hash_message, hex};
 use serde_json::Value;
@@ -10,7 +10,7 @@ use crate::{
     gas::parse_quantity,
     guard,
     keys::Signature,
-    operation::short,
+    operation::{Token, short},
     provider::Call,
     requests::Kind,
     rpc::{RpcError, RpcResult},
@@ -18,6 +18,8 @@ use crate::{
     wallet::Event,
 };
 
+/// A slow node must not hold the question back.
+const TOKEN_TIMEOUT: Duration = Duration::from_secs(3);
 const SIGN_IN: &str = " wants you to sign in with your Ethereum account:";
 
 #[derive(Clone, Debug, PartialEq)]
@@ -35,9 +37,31 @@ pub struct TypedRequest {
     pub typed: TypedData,
     method: String,
     pub warnings: Vec<String>,
+    /// The token of a permit, when its contract answered.
+    pub token: Option<Token>,
 }
 
 impl TypedRequest {
+    /// The token contract and amount of an EIP-2612 permit for this network, which the user may lower.
+    pub fn permit(&self, chain: u64) -> Option<(Address, U256)> {
+        let (domain, message) = (&self.typed.data["domain"], &self.typed.data["message"]);
+        let right = self.typed.data["primaryType"] == "Permit"
+            && !message["spender"].is_null()
+            && number(&domain["chainId"]) == Some(U256::from(chain));
+        let token = domain["verifyingContract"].as_str().filter(|_| right)?.parse().ok()?;
+        Some((token, number(&message["value"])?))
+    }
+
+    /// The same permit for another amount.
+    fn with_amount(&self, amount: U256, chain: u64) -> RpcResult<Self> {
+        self.permit(chain).ok_or_else(|| RpcError::new(-32603, "This amount cannot be changed"))?;
+        let mut data = self.typed.data.clone();
+        data["message"]["value"] = amount.to_string().into();
+        let typed = TypedData::parse(data, Some(self.typed.version))?;
+        let warnings = authority_warnings(&typed, chain);
+        Ok(Self { typed, warnings, method: self.method.clone(), token: self.token.clone() })
+    }
+
     /// Who gets a permission or tokens, and then the token contracts. Empty when the data is for another network.
     pub(crate) fn parties(&self, chain: u64) -> Vec<Address> {
         let (domain, message) = (&self.typed.data["domain"], &self.typed.data["message"]);
@@ -60,7 +84,7 @@ impl TypedRequest {
 
     #[cfg(test)]
     pub(crate) fn for_test(typed: TypedData) -> Self {
-        Self { typed, method: String::new(), warnings: vec![] }
+        Self { typed, method: String::new(), warnings: vec![], token: None }
     }
 }
 
@@ -220,7 +244,7 @@ fn parse_typed(method: &str, params: &Value, account: Address) -> RpcResult<Type
 pub(crate) fn typed_request(method: &str, params: &Value, account: Address, chain: u64) -> RpcResult<TypedRequest> {
     let typed = parse_typed(method, params, account)?;
     let warnings = authority_warnings(&typed, chain);
-    Ok(TypedRequest { typed, method: method.into(), warnings })
+    Ok(TypedRequest { typed, method: method.into(), warnings, token: None })
 }
 
 impl Wallet {
@@ -243,7 +267,11 @@ impl Wallet {
 
     pub(crate) async fn sign_typed_data(self: &Arc<Self>, call: &Call<'_>) -> RpcResult {
         let method = call.request.method.clone();
-        let request = typed_request(&method, &call.request.params, self.signing_account()?, call.chain)?;
+        let mut request = typed_request(&method, &call.request.params, self.signing_account()?, call.chain)?;
+        if let Some((token, _)) = request.permit(call.chain) {
+            let read = tokio::time::timeout(TOKEN_TIMEOUT, self.token(call.chain, token));
+            request.token = read.await.ok().flatten();
+        }
         self.ask(call, Kind::TypedData(request)).await
     }
 
@@ -254,6 +282,20 @@ impl Wallet {
         let waiter = self.requests.push(pending);
         self.emit(Event::Request);
         waiter.wait().await
+    }
+
+    /// Changes how much an open permit allows. The app gets a signature for this amount.
+    pub fn limit_permit(&self, id: &str, amount: U256) -> RpcResult<()> {
+        let mut result = Err(RpcError::new(-32603, "This request is no longer available"));
+        self.requests.modify(|request| {
+            if request.id == id
+                && let Kind::TypedData(permit) = &mut request.kind
+            {
+                result = permit.with_amount(amount, request.chain).map(|changed| *permit = changed);
+            }
+        });
+        self.emit(Event::Changed);
+        result
     }
 
     /// Signs a message or typed data the user accepted. After an error they can fix, it stays open.
@@ -367,5 +409,31 @@ mod tests {
         let signature = key.sign_message(b"hi").to_hex();
         assert_eq!(recover(&json!(["0x6869", signature])).unwrap(), format!("{:?}", key.address()).to_lowercase());
         assert!(recover(&json!(["0x6869", "0x00"])).is_err());
+    }
+
+    #[test]
+    fn a_lower_permit_signs_the_lower_amount() {
+        let data = |value: &str| {
+            let field = |name: &str, kind: &str| json!({ "name": name, "type": kind });
+            json!({
+                "types": {
+                    "EIP712Domain": [field("chainId", "uint256"), field("verifyingContract", "address")],
+                    "Permit": [field("owner", "address"), field("spender", "address"), field("value", "uint256")],
+                },
+                "primaryType": "Permit",
+                "domain": { "chainId": 1, "verifyingContract": Address::repeat_byte(1) },
+                "message": { "owner": ACCOUNT, "spender": Address::repeat_byte(2), "value": value },
+            })
+        };
+        let request =
+            |value| typed_request("eth_signTypedData_v4", &json!([ACCOUNT, data(value)]), ACCOUNT, 1).unwrap();
+        let wide = request("0xffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff");
+        assert!(wide.warnings[0].contains("unlimited"));
+        let changed = wide.with_amount(U256::from(50), 1).unwrap();
+        // The digest is what the key signs. The text alone would not protect anybody.
+        assert_eq!(changed.typed.digest, request("50").typed.digest);
+        assert_ne!(changed.typed.digest, wide.typed.digest);
+        assert!(changed.warnings[0].contains("50 units"));
+        assert!(wide.with_amount(U256::from(50), 10).is_err(), "the token of another network");
     }
 }

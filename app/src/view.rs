@@ -359,6 +359,11 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             let shown = if data["message"].is_null() { data } else { &data["message"] };
             view.body = serde_json::to_string_pretty(shown).unwrap_or_default().into();
             view.warnings = model(typed.warnings.iter().map(SharedString::from));
+            if let Some((_, amount)) = typed.permit(request.chain).filter(|(_, amount)| !amount.is_zero()) {
+                view.approvals = model([approval(0, typed.token.as_ref(), amount)]);
+                view.notes =
+                    model(["The app gets a signature for the amount you set. Some apps accept only their own.".into()]);
+            }
         }
         Kind::Operation(operation) => {
             let (lines, body) = operation_lines(wallet, main, operation);
@@ -972,17 +977,20 @@ pub fn approval_decimals(operation: &Operation, call: usize) -> u8 {
     }
 }
 
+fn approval(call: i32, token: Option<&saf0o_core::operation::Token>, amount: U256) -> ApprovalItem {
+    ApprovalItem {
+        call,
+        token: token.map_or("base units", |token| &token.symbol).into(),
+        amount: format_units(amount, token.map_or(0, |token| token.decimals)).into(),
+        unlimited: saf0o_core::abi::is_unlimited(amount),
+    }
+}
+
 fn approvals(operation: &Operation) -> Vec<ApprovalItem> {
     let item = |(call, (_, action)): (usize, (_, Option<Action>))| match action {
         // Replacing a transaction must not change what it does.
         Some(Action::Approve { token, amount, .. }) if !amount.is_zero() && operation.replaces.is_none() => {
-            let info = operation.tokens.get(&token);
-            Some(ApprovalItem {
-                call: call as i32,
-                token: info.map_or("base units", |token| &token.symbol).into(),
-                amount: format_units(amount, info.map_or(0, |token| token.decimals)).into(),
-                unlimited: saf0o_core::abi::is_unlimited(amount),
-            })
+            Some(approval(call as i32, operation.tokens.get(&token), amount))
         }
         _ => None,
     };
