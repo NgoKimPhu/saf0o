@@ -240,6 +240,14 @@ test('an atomic batch upgrades a plain account in the same transaction', async (
   assert.equal(verifyAuthorization(authorization, authorization.signature).toLowerCase(), account)
 })
 
+test('an account is never upgraded to code that is not the known Ambire code', async () => {
+  // The authorization names only an address. Whatever code is there would control the account.
+  for (const code of ['0x', '0x6001']) {
+    chain.code[AMBIRE.toLowerCase()] = code
+    assert.equal((await send([{ to: OTHER }, { to: OTHER }], { atomicRequired: true })).error.code, 5760)
+  }
+})
+
 test('a batch can refuse the upgrade only when the app allows it', async () => {
   chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [] })
   const calls = [{ to: OTHER, value: '0x1' }, { to: OTHER, value: '0x2' }]

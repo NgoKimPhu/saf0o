@@ -1,4 +1,5 @@
 // A tiny chain behind an HTTP endpoint. Tests change `chain` to make things go wrong.
+import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -10,9 +11,11 @@ const { keccak256, AbiCoder, namehash } = electron('ethers')
 // Nothing may ask the real services. `listenWeb` puts a fake one here.
 process.env.SAF0O_FAKE_WEB = 'http://127.0.0.1:9'
 
+const AMBIRE_CODE = readFileSync(path.join(import.meta.dirname, 'ambire-code.hex'), 'utf8').trim()
+
 export const chain = {}
 export const reset = () =>
-  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: {}, estimate: '0x5208', refuse: null, mined: [], receipts: {}, noReceipts: false, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
+  Object.assign(chain, { id: '0x1', nonce: 5, balance: 10n ** 18n, block: 100, code: { '0x5a7fc11397e9a8ad41bf10bf13f22b0a63f96f6d': AMBIRE_CODE }, estimate: '0x5208', refuse: null, mined: [], receipts: {}, noReceipts: false, simulate: null, privileges: {}, logs: [], allowance: 0n, held: 0n, ens: {}, reverse: {}, call: {}, chain: [], fork: 0, baseFee: '0x40' })
 reset()
 
 export const word = (value) => BigInt(value).toString(16).padStart(64, '0')

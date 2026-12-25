@@ -471,12 +471,14 @@ impl Wallet {
         if !tx::is_allowed_delegate(chain, tx::AMBIRE) {
             return Atomic::Unsupported;
         }
-        match self.code(chain, account).await {
+        let status = match self.code(chain, account).await {
             Ok(code) if code.is_empty() && self.signers.contains(account) => Atomic::Ready,
-            Ok(code) if delegate_of(&code) == Some(tx::AMBIRE) => match self.code(chain, tx::AMBIRE).await {
-                Ok(code) if code_hash(&code) == tx::AMBIRE_CODE_HASH => Atomic::Supported,
-                _ => Atomic::Unsupported,
-            },
+            Ok(code) if delegate_of(&code) == Some(tx::AMBIRE) => Atomic::Supported,
+            _ => return Atomic::Unsupported,
+        };
+        // The address alone proves nothing: on this network it could hold other code, or none.
+        match self.code(chain, tx::AMBIRE).await {
+            Ok(code) if code_hash(&code) == tx::AMBIRE_CODE_HASH => status,
             _ => Atomic::Unsupported,
         }
     }
