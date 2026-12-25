@@ -40,6 +40,7 @@ export component Divider inherits Rectangle { height: 1px; background: Theme.bor
 export global Panels {
     /// Closes the control panel.
     callback close();
+    callback copy(string);
     /// Shows dots in place of balances until the wallet starts again.
     in-out property <bool> private;
 }
@@ -153,6 +154,16 @@ export component IconButton inherits Pressable {
     background: self.hovered ? Theme.hover : transparent;
     border-width: self.focused ? 2px : 0; border-color: Theme.focus;
     Icon { glyph: root.glyph; ink: root.enabled ? root.ink : #4b545b; }
+}
+
+/// Says that it worked, because nothing else on the screen does.
+export component CopyButton inherits IconButton {
+    in property <string> value;
+    property <bool> done;
+    width: 26px; height: 26px; glyph: Glyph.copy; ink: done ? Theme.success : Theme.muted;
+    label: done ? "Copied" : "Copy " + value;
+    clicked => { Panels.copy(value); done = true; }
+    Timer { interval: 1500ms; running: done; triggered => { done = false; } }
 }
 
 /// A row that leads to another page.

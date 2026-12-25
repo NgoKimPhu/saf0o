@@ -240,7 +240,6 @@ fn gap_text(gap: Gap) -> &'static str {
 }
 
 fn operation_lines(wallet: &Wallet, main: &Main, operation: &Operation) -> (Vec<Line>, String) {
-    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
     let (symbol, decimals) = coin(main, operation.chain);
     let mut lines = Vec::new();
     let mut body = String::new();
@@ -303,7 +302,6 @@ fn operation_lines(wallet: &Wallet, main: &Main, operation: &Operation) -> (Vec<
 }
 
 fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
-    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
     let mut view = Review {
         id: request.id.as_str().into(),
         origin: request.origin.as_str().into(),
@@ -451,7 +449,7 @@ fn publication(main: &Main, job: &saf0o_core::publish::Job) -> PublicationItem {
             _ => "Sent, the result is unknown",
         }
         .into(),
-        mono: false,
+        ..Line::default()
     };
     PublicationItem {
         title: job.contract_identifier.rsplit(':').next().unwrap_or_default().into(),
@@ -590,9 +588,19 @@ fn answer_item(main: &Main, entry: &Entry) -> ActivityItem {
     }
 }
 
+fn line(label: &str, value: String, mono: bool) -> Line {
+    Line { copy: copyable(&value).into(), label: label.into(), value: value.into(), mono }
+}
+
+/// The first whole address or transaction hash in a text, without the name before it.
+fn copyable(text: &str) -> &str {
+    let digits = |start: usize| text[start + 2..].bytes().take_while(u8::is_ascii_hexdigit).count();
+    let mut starts = text.match_indices("0x").map(|(start, _)| (start, digits(start)));
+    starts.find(|(_, count)| matches!(count, 40 | 64)).map_or("", |(start, count)| &text[start..start + 2 + count])
+}
+
 /// Everything known about one transaction in the list.
 fn record_lines(main: &Main, id: &str) -> Vec<Line> {
-    let line = |label: &str, value: String, mono: bool| Line { label: label.into(), value: value.into(), mono };
     let mut lines = Vec::new();
     if let Some(record) = main.history.get(id) {
         lines.push(line("What", title(main, &record.operation), false));
@@ -1295,5 +1303,17 @@ mod tests {
         };
         let requests = ["0xab", "0xAB", "0xcd"].map(request);
         assert_eq!(["0xAb", "0xcd", "0xef"].map(|account| waiting(&requests, account)), [2, 1, 0]);
+    }
+
+    #[test]
+    fn only_whole_addresses_and_hashes_can_be_copied() {
+        let (address, hash) = (format!("0x{}", "aB".repeat(20)), format!("0x{}", "12".repeat(32)));
+        assert_eq!(copyable(&format!("Bank\n{address}")), address);
+        assert_eq!(copyable(&format!("0xBank.eth ({address})")), address);
+        assert_eq!(copyable(&hash), hash);
+        // A shortened address or call data would send money nowhere.
+        for text in ["0xabab…abab", "0x", "Bank", &format!("{address}ab")] {
+            assert_eq!(copyable(text), "", "{text}");
+        }
     }
 }

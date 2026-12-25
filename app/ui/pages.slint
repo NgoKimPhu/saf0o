@@ -1,5 +1,5 @@
 import { ListView, ScrollView, ComboBox, Slider } from "std-widgets.slint";
-import { Panels, Glyph, Icon, IconButton, LinkRow, Heading, Backdrop, Enter, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
+import { Panels, Glyph, Icon, IconButton, CopyButton, LinkRow, Heading, Backdrop, Enter, Theme, Label, Muted, Mono, Paragraph, Divider, Pressable, Action, Header, Field, Toggle, Check, Card, Choice, Notice } from "widgets.slint";
 
 export enum Page { home, accounts, account, add, send, activity, apps, settings, networks, network, review, token, welcome, contacts, contact, approvals, record, backup, app, sweep, new-network, deploy, inspect, publish, device, control, balances }
 export enum DevicePrompt { none, confirm, pin, passphrase }
@@ -10,7 +10,7 @@ export struct AccountItem { id: string, name: string, address: string, kind: str
 export struct AssetItem { key: string, symbol: string, detail: string, amount: string, usd: string, price: string, name: string, network: string, letter: string, color: color, logo: image, coin: bool }
 export struct GasItem { network: string, price: string, base: string, tip: string, link: string, color: color }
 export struct RequestItem { id: string, title: string, origin: string }
-export struct Line { label: string, value: string, mono: bool }
+export struct Line { label: string, value: string, mono: bool, copy: string }
 export struct Change { asset: string, amount: string, incoming: bool }
 export struct ApprovalItem { call: int, token: string, amount: string, unlimited: bool }
 export struct FactItem { address: string, level: string, tone: int, detail: string }
@@ -823,6 +823,7 @@ component ReviewBody inherits VerticalLayout {
         spacing: 16px;
         Muted { text: line.label; width: 96px; vertical-alignment: top; }
         Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
+        if line.copy != "": VerticalLayout { alignment: start; CopyButton { value: line.copy; } }
     }
     for fact in review.facts: HorizontalLayout {
         spacing: 16px;
@@ -991,7 +992,6 @@ export component ActivityPage inherits VerticalLayout {
 export component RecordPage inherits VerticalLayout {
     in property <[Line]> lines;
     callback go(Page);
-    callback copy(string);
     Header { title: "Transaction"; closable: false; back-clicked => { root.go(Page.activity); } }
     ScrollView {
         vertical-stretch: 1;
@@ -1001,7 +1001,7 @@ export component RecordPage inherits VerticalLayout {
                 spacing: 16px;
                 Muted { text: line.label; width: 84px; vertical-alignment: top; }
                 Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
-                if line.label == "Hash" || line.label == "Contract": VerticalLayout { alignment: start; Action { small: true; text: "Copy"; clicked => { root.copy(line.value); } } }
+                if line.copy != "": VerticalLayout { alignment: start; CopyButton { value: line.copy; } }
             }
         }
     }
@@ -1607,7 +1607,7 @@ export component ContactPage inherits VerticalLayout {
         VerticalLayout {
             padding: 20px; spacing: 16px; alignment: start;
             name := Field { label: "Name"; text: contact.name; }
-            if contact.known: Mono { text: contact.id; wrap: char-wrap; }
+            if contact.known: HorizontalLayout { spacing: 8px; Mono { text: contact.id; wrap: char-wrap; horizontal-stretch: 1; min-width: 0px; } VerticalLayout { alignment: start; CopyButton { value: contact.id; } } }
             address := Field { visible: !contact.known; height: contact.known ? 0 : self.preferred-height; label: "Address"; placeholder: "0x… or name.eth"; mono: true; text: contact.id; }
             note := Field { label: "Note"; text: contact.note; }
             Check { text: "I compared the address with another source"; checked <=> root.checked; }

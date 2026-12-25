@@ -254,7 +254,7 @@ export component App inherits Window {
             } }
             if page == Page.record: Enter { RecordPage {
                 width: 100%; height: 100%; lines: root.record;
-                go(page) => { root.in-side = false; root.navigate(page); } copy(text) => { root.copy(text); }
+                go(page) => { root.in-side = false; root.navigate(page); }
             } }
             if page == Page.approvals: Enter { ApprovalsPage {
                 width: 100%; height: 100%; items: root.allowances; message: root.in-side == false ? root.message : ""; busy: root.busy;

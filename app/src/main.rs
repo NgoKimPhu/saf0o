@@ -565,6 +565,12 @@ fn connect(app: &App, ui: &Ui) {
             app.set_side_open(false);
         }
     });
+    let weak = app.as_weak();
+    app.global::<Panels>().on_copy(move |text| {
+        if let Some(app) = weak.upgrade() {
+            app.invoke_copy(text);
+        }
+    });
     on!(on_open_review, |ui, app, id| ui.open_review(&app, &id));
     on!(on_link, |_ui, app, url| platform::open_link(&url));
     on!(on_lock, |ui, app| ui.wallet.lock_signers());
