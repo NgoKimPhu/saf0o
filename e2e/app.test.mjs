@@ -10,8 +10,12 @@ import { after, before, test } from 'node:test'
 import { chain, electron, listen, pause, pointAt, until } from './node.mjs'
 
 const WebSocket = electron('ws')
-const { Transaction, verifyMessage } = electron('ethers')
+const { Transaction, MaxUint256, verifyMessage, verifyTypedData } = electron('ethers')
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
+// Places in the review, in a window of 425 by 900.
+const [FEE_OR_NONCE, NONCE, SET] = [[212, 444], [250, 595], [375, 595]]
+// The fake token has 6 decimals.
+const [LIMIT, SET_LIMIT, WARNINGS_READ] = [[150, 548], [372, 548], [60, 808]]
 const WATCHED = '0x' + 'ab'.repeat(20)
 const PASSWORD = 'correct-horse'
 const DISPLAY = ':87'
@@ -95,6 +99,35 @@ test('connect, unlock and sign, then send', { timeout: 15000 }, async () => {
   await pause(800)
   await click(...APPROVE)
   assert.equal(Transaction.from(chain.mined[0]).hash, (await sent).result)
+})
+
+test('the nonce and the permit amount the user sets are the ones that get signed', { timeout: 30000 }, async () => {
+  const before = chain.mined.length
+  const sent = request('eth_sendTransaction', [{ to: '0x' + '22'.repeat(20), value: '0x5' }])
+  await pause(800)
+  await click(...FEE_OR_NONCE)
+  await click(...NONCE)
+  xdo('type', '77')
+  await click(...SET)
+  await click(...APPROVE)
+  assert.equal(Transaction.from(chain.mined[before]).hash, (await sent).result)
+  assert.equal(Transaction.from(chain.mined[before]).nonce, 77)
+
+  const field = (name, type) => ({ name, type })
+  const domain = { chainId: 1, verifyingContract: '0x' + '33'.repeat(20) }
+  const types = { Permit: [field('owner', 'address'), field('spender', 'address'), field('value', 'uint256')] }
+  const message = { owner: account, spender: '0x' + '44'.repeat(20), value: MaxUint256.toString() }
+  const EIP712Domain = [field('chainId', 'uint256'), field('verifyingContract', 'address')]
+  const data = { domain, message, primaryType: 'Permit', types: { ...types, EIP712Domain } }
+  const signed = request('eth_signTypedData_v4', [account, JSON.stringify(data)])
+  await pause(800)
+  await click(...LIMIT)
+  xdo('type', '50')
+  await click(...SET_LIMIT)
+  await click(...WARNINGS_READ)
+  await click(...APPROVE)
+  const { result } = await signed
+  assert.equal(verifyTypedData(domain, types, { ...message, value: 50_000_000n }, result).toLowerCase(), account)
 })
 
 test('a request is never hidden behind the control panel', { timeout: 15000 }, async () => {

@@ -2,8 +2,8 @@
 
 Owner's decisions, 2026-12-24: port **all** features, and add Ledger and Trezor (there is no device here, so test against
 recorded exchanges or an emulator and say that no real device was used). Still dropped, by an earlier decision: Lattice and
-embedded dapp windows. Unlisted things in the Electron app count too: the list comes from its folders and store keys, not from a
-line-by-line read. Paths are in the tag `electron`. Read the source and its entry in `PATCHES.md` first, carry security rules over as
+embedded dapp windows. Unlisted things in the Electron app count too: the list comes from its folders, store keys and screen texts, not from
+a line-by-line read. Paths are in the tag `electron`. Read the source and its entry in `PATCHES.md` first, carry security rules over as
 tests, then tick the item.
 
 ## 0. Defects in what exists, found by reading the code. Fix first
@@ -68,6 +68,10 @@ device: an owner of one must try it first. No new crate was needed.
 - [x] Contract verification: `core/src/publish.rs`, on Sourcify and with the user's key on Etherscan. Tested with fake services; no real contract was published
 - [x] Transaction and calldata inspector: `core/src/tools.rs`. It shows the normal review, outside the queue, so nothing can approve it
 - [x] Command palette (`app/dash/Command`): it is only the title bar of the old control window. Each page here has its own
+- [x] Found on 2026-12-25 by comparing the texts of all screens, not only the folders: the nonce in a review, the amount of a signed
+      permit, the order of RPC addresses, search in balances and contacts, declining all requests, the warning about much money
+      behind a key on this computer, reset, color and icon of a network, the link to the companion, waiting requests in the
+      account list, copy buttons, how a contact was checked
 - [x] Local HTTP API and paired native clients: `core/src/api/http.rs`, `native_auth.rs`
 - [x] The arrangement of the screens: the wallet panel (`app/tray`) and the control panel beside it (`app/dash`), gas prices, the QR
       code to receive, hidden balances, logos of tokens and networks, the search in the account list, the slides between panels
@@ -75,7 +79,7 @@ device: an owner of one must try it first. No new crate was needed.
 
 ## 6. App shell
 - [x] Settings: shortcut, start at login, lock on close, show at the screen edge, interface scale, window transparency.
-      Transparency fades the text too, because Slint's window cannot fade only its background; so 100 is still readable
+      On macOS the transparency fades the text too, so 100 is still readable
 - [x] Gas price in the menu bar (`menubarGasPrice`, macOS only)
 - Dropped: `colorway` (the old app has no control for it), `showLocalNameWithENS` (the wallet always shows the user's own name)
 - [x] Tell the user when another app holds the shortcut
