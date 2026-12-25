@@ -189,7 +189,7 @@ impl Ui {
 
     /// Goes to a page of the wallet when a form of the control panel did its work.
     fn finish(&self, app: &App, page: Page) {
-        if [Page::Add, Page::Device, Page::Send, Page::Sweep, Page::Deploy].contains(&app.get_side()) {
+        if [Page::Add, Page::Device, Page::Phrase, Page::Send, Page::Sweep, Page::Deploy].contains(&app.get_side()) {
             app.set_side(Page::Control);
             app.set_side_open(false);
         }
@@ -609,9 +609,17 @@ fn connect(app: &App, ui: &Ui) {
         Ok(()) => ui.go(&app, Page::Accounts),
         Err(error) => app.set_message(error.message.into()),
     });
-    on!(on_next_account, |ui, app, signer| match ui.wallet.add_next_account(&signer) {
-        Ok(()) => ui.finish(&app, Page::Home),
-        Err(error) => app.set_message(error.message.into()),
+    on!(on_open_phrase, |ui, app, signer| {
+        app.set_phrase_accounts(view::phrase_accounts(&ui.wallet, &signer));
+        app.set_phrase_signer(signer);
+        ui.go(&app, Page::Phrase);
+    });
+    on!(on_add_phrase_account, |ui, app, account| {
+        let Ok(address) = account.address.parse() else { return };
+        match ui.wallet.add_phrase_account(&app.get_phrase_signer(), address) {
+            Ok(()) => ui.finish(&app, Page::Home),
+            Err(error) => app.set_message(error.message.into()),
+        }
     });
     on!(on_downgrade, |ui, app, chain| {
         let (Ok(address), Ok(chain)) = (app.get_managed().id.parse(), chain.parse()) else { return };
@@ -1780,6 +1788,20 @@ mod pictures {
                         known: index == 0,
                     };
                     app.set_device_accounts(slint::ModelRc::new((0..5).map(item).collect::<slint::VecModel<_>>()));
+                }),
+            )
+            .await;
+            step(
+                "phrase",
+                Box::new(|ui, app| {
+                    let item = |index: u8| DeviceAccount {
+                        path: format!("Account {}", index + 1).into(),
+                        address: SharedString::new(),
+                        short: short(Address::repeat_byte(index + 1)).into(),
+                        known: index == 0,
+                    };
+                    app.set_phrase_accounts(slint::ModelRc::new((0..100).map(item).collect::<slint::VecModel<_>>()));
+                    ui.go(app, Page::Phrase);
                 }),
             )
             .await;

@@ -28,8 +28,8 @@ use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use crate::{
     AccountItem, ActivityItem, AllowanceItem, App, AppItem, ApprovalItem, AssetItem, Change, Companion, ContactItem,
-    DevicePrompt, EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, PublicationItem, RequestItem, Review,
-    Settings, SignerItem, TokenItem,
+    DeviceAccount, DevicePrompt, EndpointItem, FactItem, Line, NetworkItem, Page, PartyItem, PublicationItem,
+    RequestItem, Review, Settings, SignerItem, TokenItem,
 };
 
 pub const SCALES: [f64; 3] = [1.0, 1.25, 1.5];
@@ -486,6 +486,23 @@ fn publication(main: &Main, job: &saf0o_core::publish::Job) -> PublicationItem {
         detail: format!("{} · {}", chain_name(main, job.chain()), job.address()).into(),
         places: model(job.destinations.iter().filter(|place| place.status != "not-submitted").map(place)),
     }
+}
+
+/// Every account of a recovery phrase, for the user to pick from. Works while the signer is locked.
+pub fn phrase_accounts(wallet: &Wallet, signer: &str) -> ModelRc<DeviceAccount> {
+    let signer = wallet.signers.list().into_iter().find(|it| it.id == signer);
+    let addresses = signer.map(|signer| signer.addresses).unwrap_or_default();
+    let item = |(index, text): (usize, &String)| {
+        let address: Address = text.parse().ok()?;
+        let name = wallet.read(|main| main.name_of(address).map(|name| format!(" · {name}")));
+        Some(DeviceAccount {
+            path: format!("Account {}{}", index + 1, name.unwrap_or_default()).into(),
+            address: address.to_string().into(),
+            short: short(address).into(),
+            known: wallet.read(|main| main.accounts.contains_key(&text.to_lowercase())),
+        })
+    };
+    model(addresses.iter().enumerate().filter_map(item))
 }
 
 /// Id of the signer that holds an address, and whether it is locked. An unlocked one comes first.

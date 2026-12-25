@@ -43,17 +43,15 @@ impl Wallet {
         Ok(())
     }
 
-    /// Adds the next unused account of a recovery phrase and selects it.
-    pub fn add_next_account(self: &Arc<Self>, signer_id: &str) -> RpcResult<()> {
+    /// Adds the account the user picked from those of a recovery phrase, and selects it.
+    pub fn add_phrase_account(self: &Arc<Self>, signer_id: &str, address: Address) -> RpcResult<()> {
         let signer = self.signers.list().into_iter().find(|signer| signer.id == signer_id);
         let signer = signer.ok_or_else(|| failed("Unknown signer"))?;
-        let next = self.read(|main| {
-            let addresses = signer.addresses.iter().filter_map(|address| address.parse::<Address>().ok());
-            addresses.into_iter().find(|address| !main.accounts.contains_key(&id(*address)))
-        });
-        let next = next.ok_or_else(|| failed("Every account of this signer is in use"))?;
-        self.insert_account(next, "", signer.kind, &signer.id);
-        self.select_account(&id(next));
+        if !signer.addresses.iter().any(|text| text.parse() == Ok(address)) {
+            return Err(failed("This address does not belong to the phrase"));
+        }
+        self.insert_account(address, "", signer.kind, &signer.id);
+        self.select_account(&id(address));
         Ok(())
     }
 
@@ -307,10 +305,14 @@ mod tests {
         assert_eq!(phrase.split(' ').count(), 12);
         wallet.import_secret(Secret::from_phrase(&phrase).unwrap(), "correct horse", "First").unwrap();
         let signer = wallet.signers.list()[0].clone();
-        wallet.add_next_account(&signer.id).unwrap();
-        assert_eq!(wallet.read(Main::current_account).unwrap(), signer.addresses[1].to_lowercase());
+        // Not the next one: money can be on any account of a phrase, so the user picks.
+        wallet.add_phrase_account(&signer.id, signer.addresses[7].parse().unwrap()).unwrap();
+        assert_eq!(wallet.read(Main::current_account).unwrap(), signer.addresses[7].to_lowercase());
+        // An account the phrase cannot sign for must not look like one of its accounts.
+        assert!(wallet.add_phrase_account(&signer.id, tx::AMBIRE).is_err());
+        assert_eq!(wallet.read(|main| main.accounts.len()), 2);
 
-        wallet.remove_account(&signer.addresses[1]).unwrap();
+        wallet.remove_account(&signer.addresses[7]).unwrap();
         assert_eq!(wallet.signers.list().len(), 1);
         assert_eq!(wallet.read(Main::current_account).unwrap(), signer.addresses[0].to_lowercase());
         assert_eq!(wallet.is_last_of_signer(&signer.addresses[0]), Some(signer.id));

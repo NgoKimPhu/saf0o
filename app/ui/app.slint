@@ -4,7 +4,7 @@ import "../assets/fonts/Saf0oMono-Medium.ttf";
 import { Palette } from "std-widgets.slint";
 import { Panels, Backdrop, Enter, Theme, Label, Muted, Mono, Paragraph, Action, Notice, Card } from "widgets.slint";
 import { Looks, Page, AddKind, AccountItem, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem,
-    HomePage, AccountsPage, AccountPage, AddPage, DevicePage, DeviceCard, DevicePrompt, DeviceAccount, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem, GasItem, ControlPage, BalancesPage } from "pages.slint";
+    HomePage, AccountsPage, AccountPage, AddPage, DevicePage, PhrasePage, DeviceCard, DevicePrompt, DeviceAccount, SendPage, ReviewPage, ActivityPage, AppsPage, SettingsPage, NetworksPage, NetworkPage, TokenPage, WelcomePage, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem, ContactsPage, ContactPage, ApprovalsPage, RecordPage, BackupPage, AppPage, SweepPage, Limits, SweepItem, NewNetworkPage, NetworkForm, TokenItem, InspectPage, DeployPage, PublishPage, PublicationItem, GasItem, ControlPage, BalancesPage } from "pages.slint";
 export { Looks, Panels, Theme, GasItem, Page, AddKind, AccountItem, DevicePrompt, DeviceAccount, AssetItem, RequestItem, Line, Change, Review, ActivityItem, AppItem, Companion, NetworkItem, EndpointItem, KeyItem, Upgrade, SignerItem, ContactItem, PartyItem, AllowanceItem, Settings, ApprovalItem }
 
 export component App inherits Window {
@@ -118,7 +118,10 @@ export component App inherits Window {
     callback manage(AccountItem);
     callback rename(string);
     callback remove();
-    callback next-account(string);
+    in property <string> phrase-signer;
+    in property <[DeviceAccount]> phrase-accounts;
+    callback open-phrase(string);
+    callback add-phrase-account(DeviceAccount);
     callback change-key(string, string, bool);
     callback use-key(string, string);
     callback downgrade(string);
@@ -288,10 +291,10 @@ export component App inherits Window {
             if side == Page.account: Enter { AccountPage {
                 width: 100%; height: 100%; account: root.managed; upgrades: root.upgrades; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } rename(name) => { root.in-side = true; root.rename(name); } remove => { root.in-side = true; root.remove(); }
-                next => { root.in-side = true; root.next-account(root.managed.signer); } change-key(c, k, add) => { root.in-side = true; root.change-key(c, k, add); } use-key(c, k) => { root.in-side = true; root.use-key(c, k); } downgrade(chain) => { root.in-side = true; root.downgrade(chain); } upgrade(chain) => { root.in-side = true; root.upgrade(chain); } show-on-device => { root.in-side = true; root.show-on-device(); }
+                open-phrase => { root.in-side = true; root.open-phrase(root.managed.signer); } change-key(c, k, add) => { root.in-side = true; root.change-key(c, k, add); } use-key(c, k) => { root.in-side = true; root.use-key(c, k); } downgrade(chain) => { root.in-side = true; root.downgrade(chain); } upgrade(chain) => { root.in-side = true; root.upgrade(chain); } show-on-device => { root.in-side = true; root.show-on-device(); }
             } }
             if side == Page.add: Enter { AddPage {
-                width: 100%; height: 100%; message: root.in-side == true ? root.message : ""; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; next(id) => { root.in-side = true; root.next-account(id); }
+                width: 100%; height: 100%; message: root.in-side == true ? root.message : ""; busy: root.busy; phrase <=> root.phrase; kind <=> root.add-kind; signers: root.signers; open-phrase(id) => { root.in-side = true; root.open-phrase(id); }
                 go(page) => { root.in-side = true; root.navigate(page); } generate => { root.in-side = true; root.generate(); } connect(kind) => { root.in-side = true; root.connect-device(kind); } is-weak(password) => { root.is-weak(password) } watch(a, n) => { root.in-side = true; root.watch(a, n); }
                 import-phrase(p, w, n) => { root.in-side = true; root.import-phrase(p, w, n); } import-key(k, w, n) => { root.in-side = true; root.import-key(k, w, n); }
                 generate-key => { root.in-side = true; root.generate-key(); } choose-keystore => { root.in-side = true; root.choose-keystore(); } import-keystore(f, o, w, n) => { root.in-side = true; root.import-keystore(f, o, w, n); }
@@ -299,6 +302,10 @@ export component App inherits Window {
             if side == Page.device: Enter { DevicePage {
                 width: 100%; height: 100%; name: root.device; scheme: root.device-scheme; first: root.device-start; accounts: root.device-accounts; message: root.in-side == true ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = true; root.navigate(page); } load(scheme, start) => { root.in-side = true; root.load-device(scheme, start); } add(account) => { root.in-side = true; root.add-device-account(account); }
+            } }
+            if side == Page.phrase: Enter { PhrasePage {
+                width: 100%; height: 100%; accounts: root.phrase-accounts; message: root.in-side == true ? root.message : "";
+                go(page) => { root.in-side = true; root.navigate(page); } add(account) => { root.in-side = true; root.add-phrase-account(account); }
             } }
             if side == Page.send: Enter { SendPage {
                 width: 100%; height: 100%; several => { root.in-side = true; root.load-sweep(root.sweep-network); root.navigate(Page.sweep); } assets: root.assets; asset <=> root.asset; chosen: root.chosen; parties: root.parties; amount <=> root.amount; message: root.in-side == true ? root.message : ""; busy: root.busy;
