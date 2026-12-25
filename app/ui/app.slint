@@ -150,7 +150,8 @@ export component App inherits Window {
     callback approve(string, bool);
     callback decline(bool);
     callback decline-all();
-    callback set-fee(string, string, string, string);
+    callback set-fee(string, string, string, string) -> bool;
+    callback step-nonce(int);
     callback link(string);
     callback replace(string, bool);
     callback revoke(string);
@@ -242,7 +243,7 @@ export component App inherits Window {
             if page == Page.review: Enter { ReviewPage {
                 width: 100%; height: 100%; review: root.review; message: root.in-side == false ? root.message : ""; busy: root.busy;
                 go(page) => { root.in-side = false; root.navigate(page); } approve(password, ok) => { root.in-side = false; root.approve(password, ok); }
-                decline => { root.in-side = false; root.decline(false); } never => { root.in-side = false; root.decline(true); } set-fee(m, p, g, n) => { root.in-side = false; root.set-fee(m, p, g, n); }
+                decline => { root.in-side = false; root.decline(false); } never => { root.in-side = false; root.decline(true); } set-fee(m, p, g, n) => { root.in-side = false; return root.set-fee(m, p, g, n); } step-nonce(by) => { root.in-side = false; root.step-nonce(by); }
                 limit(call, amount) => { root.in-side = false; root.limit-approval(call, amount); } split => { root.in-side = false; root.split-batch(); } recheck => { root.in-side = false; root.check-again(); }
                 name(address) => { root.in-side = false; root.open-contact({ id: address }, Page.review); }
             } }

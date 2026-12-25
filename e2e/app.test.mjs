@@ -13,7 +13,7 @@ const WebSocket = electron('ws')
 const { Transaction, MaxUint256, verifyMessage, verifyTypedData } = electron('ethers')
 const KEY = '4c0883a69102937d6231471b5dbb6204fe5129617082792ae468d01a3f362318'
 // Places in the review, in a window of 425 by 900.
-const [FEE_OR_NONCE, NONCE, SET] = [[212, 444], [250, 595], [375, 595]]
+const [NONCE, INCREASE] = [[240, 544], [381, 544]]
 // The fake token has 6 decimals.
 const [LIMIT, SET_LIMIT, WARNINGS_READ] = [[150, 548], [372, 548], [60, 808]]
 const WATCHED = '0x' + 'ab'.repeat(20)
@@ -105,10 +105,13 @@ test('the nonce and the permit amount the user sets are the ones that get signed
   const before = chain.mined.length
   const sent = request('eth_sendTransaction', [{ to: '0x' + '22'.repeat(20), value: '0x5' }])
   await pause(800)
-  await click(...FEE_OR_NONCE)
   await click(...NONCE)
-  xdo('type', '77')
-  await click(...SET)
+  xdo('type', '76')
+  // Signing now would silently use another nonce than the one on the screen.
+  await click(...APPROVE)
+  await pause(300)
+  assert.equal(chain.mined.length, before)
+  await click(...INCREASE)
   await click(...APPROVE)
   assert.equal(Transaction.from(chain.mined[before]).hash, (await sent).result)
   assert.equal(Transaction.from(chain.mined[before]).nonce, 77)

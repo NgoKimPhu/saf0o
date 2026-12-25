@@ -88,6 +88,9 @@ pub struct Operation {
     /// Set by the app, the user or a replacement. Otherwise chosen when signing.
     #[serde(default)]
     pub nonce: Option<u64>,
+    /// The next free nonce of the sender when the review was made.
+    #[serde(default)]
+    pub next_nonce: Option<u64>,
     #[serde(default)]
     pub access_list: Option<Vec<AccessListItem>>,
     /// One for each transaction. Zero means unknown: the user must enter one.
@@ -149,6 +152,7 @@ impl Operation {
             batch: None,
             replaces: None,
             nonce: None,
+            next_nonce: None,
             access_list: None,
             gas_limits: vec![],
             fees: Fees { max: U256::ZERO, priority: None },
@@ -664,7 +668,8 @@ impl Wallet {
         }
         let payloads = operation.payloads()?;
         let addresses = involved(operation);
-        let (fees, balance, codes, simulation) = join!(
+        let (next_nonce, fees, balance, codes, simulation) = join!(
+            chains.quantity(chain, "eth_getTransactionCount", json!([operation.sender, "pending"])),
             chains.fees(chain),
             chains.quantity(chain, "eth_getBalance", json!([operation.sender, "latest"])),
             self.codes(chain, &addresses),
@@ -682,6 +687,7 @@ impl Wallet {
                 if priority.is_some() { wishes.max_fee.is_some() } else { wishes.gas_price.is_some() };
             operation.fees = Fees { max, priority: priority.map(|priority| priority.min(max)) };
         }
+        operation.next_nonce = next_nonce.ok().and_then(|nonce| nonce.try_into().ok());
         operation.balance = balance.ok();
         let app_fee = [wishes.max_fee, wishes.priority_fee, wishes.gas_price].iter().any(Option::is_some);
         operation.codes = codes?;
@@ -840,7 +846,9 @@ impl Wallet {
             let next = self.chains.quantity(operation.chain, "eth_getTransactionCount", params).await.ok();
             let next = next.and_then(|nonce| u64::try_from(nonce).ok());
             // The same choice as for the signature. An app's nonce is what it is.
-            let next = next.map(|next| next.max(self.next_local_nonce(operation.chain, operation.sender, next)));
+            let next = next.map(|next| {
+                next.max(self.read(|main| next_local_nonce(main, operation.chain, operation.sender, next)))
+            });
             if let Some(nonce) = operation.nonce.or(next) {
                 let address = operation.sender.create(nonce);
                 operation
@@ -1061,7 +1069,7 @@ impl Wallet {
         let nonce = match operation.nonce {
             Some(nonce) if nonce < mined => return Err(internal("This nonce was already used. Nothing was signed")),
             Some(nonce) => nonce,
-            None => pending.max(self.next_local_nonce(chain, operation.sender, mined)),
+            None => pending.max(self.read(|main| next_local_nonce(main, chain, operation.sender, mined))),
         };
         if let Some(holder) = self.holder(operation.sender) {
             if operation.mode.sets_code() {
@@ -1085,22 +1093,16 @@ impl Wallet {
         signed?
     }
 
-    /// The nonce after our own newest transaction, if the node may not know that one yet.
-    fn next_local_nonce(&self, chain: u64, sender: Address, mined: u64) -> u64 {
-        let cutoff = now_ms().saturating_sub(NONCE_MEMORY_MS);
-        self.read(|main| {
-            let ours = main.history.values().filter(|record| {
-                record.operation.chain == chain
-                    && record.operation.sender == sender
-                    && record.state == State::Pending
-                    && record.created_at > cutoff
-            });
-            let next = |record: &Record| {
-                let used = if record.operation.mode.sets_code() { 2 } else { 1 };
-                record.sent.iter().filter(|sent| sent.accepted).map(move |sent| sent.nonce + used).max()
-            };
-            ours.filter_map(next).max().unwrap_or(mined)
-        })
+    /// One nonce up or down from the one the review shows. Zero goes back to the next free one.
+    pub fn step_nonce(&self, id: &str, by: i64) {
+        let Some(Kind::Operation(shown)) = self.requests.get(id).map(|request| request.kind) else { return };
+        let next = self.read(|main| next_nonce(main, &shown));
+        self.edit_operation(id, |operation| {
+            if operation.replaces.is_none() {
+                let from = operation.nonce.or(next).filter(|_| by != 0);
+                operation.nonce = from.map(|nonce| nonce.saturating_add_signed(by));
+            }
+        });
     }
 
     async fn broadcast(
@@ -1173,6 +1175,27 @@ impl Wallet {
             _ => result.map(|()| json!(signed.last().map(|(_, signed)| signed.hash))),
         }
     }
+}
+
+/// The nonce that signing takes when the user sets none.
+pub fn next_nonce(main: &crate::state::Main, operation: &Operation) -> Option<u64> {
+    operation.next_nonce.map(|next| next.max(next_local_nonce(main, operation.chain, operation.sender, next)))
+}
+
+/// The nonce after our own newest transaction, if the node may not know that one yet.
+fn next_local_nonce(main: &crate::state::Main, chain: u64, sender: Address, mined: u64) -> u64 {
+    let cutoff = now_ms().saturating_sub(NONCE_MEMORY_MS);
+    let ours = main.history.values().filter(|record| {
+        record.operation.chain == chain
+            && record.operation.sender == sender
+            && record.state == State::Pending
+            && record.created_at > cutoff
+    });
+    let next = |record: &Record| {
+        let used = if record.operation.mode.sets_code() { 2 } else { 1 };
+        record.sent.iter().filter(|sent| sent.accepted).map(move |sent| sent.nonce + used).max()
+    };
+    ours.filter_map(next).max().unwrap_or(mined)
 }
 
 /// Addresses whose code decides what the operation does.

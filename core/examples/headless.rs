@@ -312,6 +312,9 @@ async fn main() -> std::io::Result<()> {
                     wallet.set_visible(true);
                     json!(true)
                 }
+                ["step-nonce", by] => {
+                    json!(first().map(|request| wallet.step_nonce(&request.id, by.parse().unwrap())))
+                }
                 ["price", token] => {
                     let account = wallet.read(|main| main.current_account()).unwrap_or_default();
                     json!(wallet.read(|main| wallet.price(main, &account, 1, token.parse().ok())))

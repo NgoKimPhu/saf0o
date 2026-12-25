@@ -862,7 +862,10 @@ fn connect(app: &App, ui: &Ui) {
         ui.go(&app, Page::Home);
     });
     on!(on_decline_all, |ui, _app| ui.wallet.decline_all());
-    on!(on_set_fee, |ui, app, max, priority, gas, nonce| {
+    let shared = ui.clone();
+    // Whether the wallet took the values. Otherwise the review must not be signed as if it did.
+    app.on_set_fee(move |max, priority, gas, nonce| {
+        let Some(app) = shared.app.upgrade() else { return false };
         let parsed = (|| {
             let max = gwei(&max)?;
             let priority = if priority.is_empty() { None } else { Some(gwei(&priority)?) };
@@ -871,18 +874,20 @@ fn connect(app: &App, ui: &Ui) {
             let nonce = Some(nonce.trim()).filter(|nonce| !nonce.is_empty()).map(str::parse).transpose();
             Ok((Fees { max, priority }, gas, nonce.map_err(|_| failed("Enter the nonce as a whole number"))?))
         })();
-        match parsed {
-            Err(error) => {
-                let error: RpcError = error;
-                app.set_message(error.message.into());
-            }
-            Ok((fees, gas, nonce)) => {
-                app.set_message(SharedString::new());
-                ui.wallet.edit_operation(&app.get_review().id, |operation| {
-                    operation.adjust(&fees, &gas, nonce);
-                });
-            }
-        }
+        let taken = parsed.and_then(|(fees, gas, nonce): (Fees, Vec<u64>, Option<u64>)| {
+            let done = std::cell::Cell::new(false);
+            shared
+                .wallet
+                .edit_operation(&app.get_review().id, |operation| done.set(operation.adjust(&fees, &gas, nonce)));
+            if done.get() { Ok(()) } else { Err(failed("These values do not fit this request")) }
+        });
+        let error: Option<RpcError> = taken.err();
+        app.set_message(error.as_ref().map(|error| error.message.as_str().into()).unwrap_or_default());
+        error.is_none()
+    });
+    on!(on_step_nonce, |ui, app, by| {
+        app.set_message(SharedString::new());
+        ui.wallet.step_nonce(&app.get_review().id, by.into());
     });
     on!(on_replace, |ui, app, id, cancel| {
         let wallet = ui.wallet.clone();

@@ -624,6 +624,20 @@ test('what a transaction brings gets a price, also a token the account never hel
   await sent
 })
 
+test('the nonce steps from the next free one, and goes back to it', async () => {
+  // Higher than what the wallet itself sent before.
+  chain.nonce = 1000
+  const sent = request('eth_sendTransaction', [{ to: OTHER }])
+  await review()
+  const step = async (by) => {
+    await wallet.command(`step-nonce ${by}`)
+    return (await wallet.command('review')).operation.nonce
+  }
+  assert.deepEqual([await step(1), await step(-1), await step(-1), await step(0)], [1001, 1000, 999, null])
+  await wallet.command('decline')
+  await sent
+})
+
 test('a contract is created with its arguments, and the review names its address', async () => {
   assert.match(await wallet.command('deploy 0x600 0x'), /pairs/)
   assert.match(await wallet.command(`deploy 0x${'00'.repeat(49153)} 0x`), /49153 bytes/)

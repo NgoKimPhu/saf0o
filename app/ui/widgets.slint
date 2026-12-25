@@ -47,7 +47,7 @@ export global Panels {
     in-out property <bool> private;
 }
 
-export enum Glyph { add, app, back, chevron-down, chevron-left, chevron-right, chevron-up, close, contacts, copy, details, external, eye, file, lock, next, panel-single, panel-split, qr, search, send, tokens }
+export enum Glyph { add, app, back, chevron-down, chevron-left, chevron-right, chevron-up, close, contacts, copy, details, external, eye, file, lock, minus, next, panel-single, panel-split, qr, search, send, tokens }
 
 // The icons of the Electron app.
 export component Icon inherits Image {
@@ -70,6 +70,7 @@ export component Icon inherits Image {
         : glyph == Glyph.eye ? @image-url("../assets/icons/eye.svg")
         : glyph == Glyph.file ? @image-url("../assets/icons/file.svg")
         : glyph == Glyph.lock ? @image-url("../assets/icons/lock.svg")
+        : glyph == Glyph.minus ? @image-url("../assets/icons/minus.svg")
         : glyph == Glyph.next ? @image-url("../assets/icons/next.svg")
         : glyph == Glyph.panel-single ? @image-url("../assets/icons/panel-single.svg")
         : glyph == Glyph.panel-split ? @image-url("../assets/icons/panel-split.svg")
