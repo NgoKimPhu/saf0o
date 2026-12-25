@@ -20,6 +20,8 @@ if rustup target list --installed | grep -q aarch64-apple-darwin; then
     cargo clippy -q --offline --workspace --target aarch64-apple-darwin -- -D warnings > "$logs/clippy-macos" 2>&1 & apple=$!
 fi
 cargo fmt --all --check > "$logs/format" 2>&1 & format=$!
+# Known advisories for Cargo.lock. It fetches the RustSec list, the one step here that needs the network.
+cargo audit > "$logs/audit" 2>&1 & audit=$!
 failed=0
 report() { if wait "$2"; then echo "ok: $1"; else failed=1; echo "FAILED: $1"; tail -60 "$logs/$1"; fi; }
 if cargo build -q --offline --workspace --all-targets > "$logs/build" 2>&1; then
@@ -32,6 +34,7 @@ else
   failed=1; echo "FAILED: build"; tail -60 "$logs/build"
 fi
 report format $format
+if command -v cargo-audit > /dev/null; then report audit $audit; else failed=1; echo "FAILED: audit (cargo install cargo-audit --locked)"; fi
 report clippy $clippy
 report clippy-windows $windows
 if [ -n "$apple" ]; then report clippy-macos $apple; else echo "skipped: clippy-macos (rustup target add aarch64-apple-darwin)"; fi

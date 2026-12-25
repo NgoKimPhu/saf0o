@@ -1,0 +1,4 @@
+[advisories]
+# crypto-bigint 0.5 is in Cargo.lock only through the k256 feature of alloy-primitives, which nothing turns on, so it is
+# never built. Lift this if `cargo tree --target all -i crypto-bigint@0.5.5` prints anything.
+ignore = ["RUSTSEC-2026-0387"]
