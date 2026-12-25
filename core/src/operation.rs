@@ -217,6 +217,23 @@ impl Operation {
         })
     }
 
+    /// The user's own fees, gas limits and nonce. Without a nonce the wallet takes the next free one. `false` when they do
+    /// not fit, for example because the review changed meanwhile.
+    pub fn adjust(&mut self, fees: &Fees, gas_limits: &[u64], nonce: Option<u64>) -> bool {
+        if self.fees.priority.is_some() != fees.priority.is_some() || self.gas_limits.len() != gas_limits.len() {
+            return false;
+        }
+        // Whoever only changes the nonce still wants fees that follow the market.
+        self.fees_fixed |= self.fees != *fees;
+        self.fees = fees.clone();
+        self.gas_limits = gas_limits.to_vec();
+        // With another nonce it would no longer replace the pending transaction, but come on top of it.
+        if self.replaces.is_none() {
+            self.nonce = nonce;
+        }
+        true
+    }
+
     /// The most this can cost in network fees.
     pub fn max_fee(&self) -> U256 {
         let gas = self.gas_limits.iter().fold(U256::ZERO, |sum, gas| sum + U256::from(*gas));
@@ -1271,5 +1288,21 @@ mod tests {
         operation.balance = Some(U256::MAX);
         operation.fees.max = U256::from(10).pow(U256::from(18));
         assert_eq!(operation.problem(), Some("The network fee is above the safety limit"));
+    }
+
+    #[test]
+    fn the_user_sets_the_nonce_but_not_of_a_replacement() {
+        let fees = |max: u64| Fees { max: U256::from(max), priority: Some(U256::from(1)) };
+        let mut operation = Operation::new(1, Address::ZERO, vec![]);
+        (operation.fees, operation.gas_limits) = (fees(5), vec![21_000]);
+        assert!(operation.adjust(&fees(5), &[21_000], Some(7)));
+        assert_eq!((operation.nonce, operation.fees_fixed), (Some(7), false));
+        assert!(operation.adjust(&fees(6), &[21_000], None));
+        assert_eq!((operation.nonce, operation.fees_fixed), (None, true));
+        assert!(!operation.adjust(&fees(6), &[21_000, 21_000], Some(8)), "a batch became one transaction meanwhile");
+        // Two payments instead of one would go out.
+        (operation.replaces, operation.nonce) = (Some("old".into()), Some(3));
+        assert!(operation.adjust(&fees(9), &[21_000], Some(8)));
+        assert_eq!(operation.nonce, Some(3));
     }
 }

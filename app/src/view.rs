@@ -393,6 +393,8 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
             view.unnamed = unnamed(main, operation).map(|address| address.to_string().into()).unwrap_or_default();
             view.max_fee = format_units(operation.fees.max, 9).into();
             view.priority = operation.fees.priority.map(|fee| format_units(fee, 9)).unwrap_or_default().into();
+            view.nonce = operation.nonce.map(|nonce| nonce.to_string()).unwrap_or_default().into();
+            view.replaces = operation.replaces.is_some();
             view.gas = operation.gas_limits.iter().map(u64::to_string).collect::<Vec<_>>().join(", ").into();
         }
     }

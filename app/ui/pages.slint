@@ -19,7 +19,7 @@ export struct Review {
     lines: [Line], changes: [Change], warnings: [string], notes: [string], body: string,
     fee: string, fee-usd: string, problem: string, signs: bool, access: bool, editable: bool,
     signer: string, signer-address: string, locked: bool, watch: bool,
-    max-fee: string, priority: string, gas: string, unnamed: string,
+    max-fee: string, priority: string, gas: string, nonce: string, replaces: bool, unnamed: string,
     approvals: [ApprovalItem], can-split: bool, can-recheck: bool, facts: [FactItem],
 }
 export struct ActivityItem { id: string, title: string, detail: string, state: string, fee: string, link: string, pending: bool, replaceable: bool, tone: int, details: bool }
@@ -823,7 +823,7 @@ export component ReviewPage inherits VerticalLayout {
     callback approve(string, bool);
     callback decline();
     callback never();
-    callback set-fee(string, string, string);
+    callback set-fee(string, string, string, string);
     callback name(string);
     callback limit(int, string);
     callback split();
@@ -850,13 +850,21 @@ export component ReviewPage inherits VerticalLayout {
             if review.can-recheck: Action { small: true; text: busy ? "Checking…" : "Check again"; enabled: !busy; clicked => { root.recheck(); } }
             if review.unnamed != "": Action { small: true; text: "Save the address as a contact"; clicked => { root.name(review.unnamed); } }
             for note in review.notes: Muted { text: note; wrap: word-wrap; }
-            if review.editable: Action { small: true; text: fees ? "Hide fee settings" : "Change the fee"; clicked => { fees = !fees; } }
-            if review.editable && fees: HorizontalLayout {
-                spacing: 8px;
-                max := Field { label: "Max (gwei)"; mono: true; text: review.max-fee; horizontal-stretch: 1; }
-                priority := Field { label: "Priority (gwei)"; mono: true; text: review.priority; horizontal-stretch: 1; }
-                gas := Field { label: "Gas limit"; mono: true; text: review.gas; horizontal-stretch: 1; }
-                VerticalLayout { alignment: end; Action { height: 42px; text: "Set"; clicked => { root.set-fee(max.text, priority.text, gas.text); } } }
+            if review.editable: Action { small: true; text: fees ? "Hide fee and nonce" : "Change the fee or nonce"; clicked => { fees = !fees; } }
+            if review.editable && fees: VerticalLayout {
+                spacing: 10px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    max := Field { label: "Max (gwei)"; mono: true; text: review.max-fee; horizontal-stretch: 1; }
+                    priority := Field { label: "Priority (gwei)"; mono: true; text: review.priority; horizontal-stretch: 1; }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    gas := Field { label: "Gas limit"; mono: true; text: review.gas; horizontal-stretch: 1; }
+                    nonce := Field { visible: !review.replaces; label: "Nonce"; placeholder: "Next free one"; mono: true; text: review.nonce; horizontal-stretch: 1; }
+                    VerticalLayout { alignment: end; Action { height: 42px; text: "Set"; clicked => { root.set-fee(max.text, priority.text, gas.text, nonce.text); } } }
+                }
+                if !review.replaces: Muted { text: "A nonce in use replaces that transaction. One that is too high waits until the ones before it are there."; wrap: word-wrap; }
             }
         }
     }

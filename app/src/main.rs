@@ -830,27 +830,24 @@ fn connect(app: &App, ui: &Ui) {
         }
         ui.go(&app, Page::Home);
     });
-    on!(on_set_fee, |ui, app, max, priority, gas| {
+    on!(on_set_fee, |ui, app, max, priority, gas, nonce| {
         let parsed = (|| {
             let max = gwei(&max)?;
             let priority = if priority.is_empty() { None } else { Some(gwei(&priority)?) };
             let gas: Option<Vec<u64>> = gas.split(',').map(|gas| gas.trim().parse().ok()).collect();
-            Ok((Fees { max, priority }, gas.ok_or_else(|| failed("Enter the gas limit as a whole number"))?))
+            let gas = gas.ok_or_else(|| failed("Enter the gas limit as a whole number"))?;
+            let nonce = Some(nonce.trim()).filter(|nonce| !nonce.is_empty()).map(str::parse).transpose();
+            Ok((Fees { max, priority }, gas, nonce.map_err(|_| failed("Enter the nonce as a whole number"))?))
         })();
         match parsed {
             Err(error) => {
                 let error: RpcError = error;
                 app.set_message(error.message.into());
             }
-            Ok((fees, gas)) => {
+            Ok((fees, gas, nonce)) => {
                 app.set_message(SharedString::new());
                 ui.wallet.edit_operation(&app.get_review().id, |operation| {
-                    if operation.fees.priority.is_some() == fees.priority.is_some()
-                        && operation.gas_limits.len() == gas.len()
-                    {
-                        (operation.fees, operation.fees_fixed) = (fees.clone(), true);
-                        operation.gas_limits.clone_from(&gas);
-                    }
+                    operation.adjust(&fees, &gas, nonce);
                 });
             }
         }
