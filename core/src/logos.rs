@@ -9,6 +9,7 @@ use reqwest::StatusCode;
 use crate::{
     Wallet,
     assets::{self, Holding},
+    favicon,
     state::Main,
     wallet::Event,
     web::{Ask, Problem},
@@ -45,12 +46,12 @@ fn find(main: &Main, chain: u64, token: Option<Address>) -> Option<String> {
 }
 
 /// The picture the user chose for a network.
-pub(crate) fn icon(main: &Main, chain: u64) -> Option<String> {
+pub(crate) fn own_icon(main: &Main, chain: u64) -> Option<String> {
     id(main.networks_meta.ethereum.get(&chain.to_string())?["icon"].as_str()?)
 }
 
 /// A PNG or JPEG with few pixels. A small file can claim a size that fills the memory when it is decoded.
-fn is_small_picture(bytes: &[u8]) -> bool {
+pub(crate) fn is_small_picture(bytes: &[u8]) -> bool {
     let number = |at: usize, length: usize| {
         let part = bytes.get(at..at + length)?;
         Some(part.iter().fold(0, |sum, byte| sum << 8 | usize::from(*byte)))
@@ -84,11 +85,17 @@ impl Wallet {
         self.folder().join("logos").join(format!("icon-{}", icon.split('/').next().unwrap_or_default()))
     }
 
-    /// The icon of a network, if it is on this computer, with a name for it.
+    /// Named by the host, so another explorer is another file.
+    pub(crate) fn favicon_file(&self, explorer: &url::Url) -> PathBuf {
+        self.folder().join("logos").join(format!("site-{}", explorer.host_str().unwrap_or_default()))
+    }
+
+    /// The icon of a network, or else that of its explorer, if it is on this computer, with a name for it.
     pub fn network_icon(&self, main: &Main, chain: u64) -> Option<(String, Vec<u8>)> {
-        let icon = icon(main, chain)?;
-        let bytes = std::fs::read(self.icon_file(&icon)).ok().filter(|bytes| is_small_picture(bytes))?;
-        Some((icon, bytes))
+        let explorer = || favicon::explorer(main, chain).map(|url| self.favicon_file(&url));
+        let file = own_icon(main, chain).map(|icon| self.icon_file(&icon)).or_else(explorer)?;
+        let bytes = std::fs::read(&file).ok().filter(|bytes| favicon::can_be_drawn(bytes))?;
+        Some((file.file_name()?.to_string_lossy().into_owned(), bytes))
     }
 
     /// The logo of a holding, if it is on this computer.
@@ -105,7 +112,7 @@ impl Wallet {
             let files = held.into_iter().map(|held| (held.chain, held.token, self.logo_file(held.chain, held.token)));
             let files = files.filter(|(.., file)| !file.exists());
             let logos = files.filter_map(|(chain, token, file)| Some((find(main, chain, token)?, file)));
-            let icons = main.networks.ethereum.values().filter_map(|chain| icon(main, chain.id));
+            let icons = main.networks.ethereum.values().filter_map(|chain| own_icon(main, chain.id));
             let icons = icons.map(|icon| (icon.clone(), self.icon_file(&icon))).filter(|(_, file)| !file.exists());
             icons.chain(logos).collect()
         });

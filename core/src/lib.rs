@@ -12,6 +12,7 @@ pub mod chains;
 pub mod codec;
 pub mod contacts;
 pub mod ens;
+pub mod favicon;
 pub mod gas;
 pub mod guard;
 pub mod hardware;

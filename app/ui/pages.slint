@@ -1371,7 +1371,7 @@ component NetworkFields inherits VerticalLayout {
             }
         }
     }
-    if !root.form.marked: Field { label: "Icon, a picture address of CoinGecko"; placeholder: "https://assets.coingecko.com/coins/images/…"; mono: true; text <=> root.form.icon; }
+    if !root.form.marked: Field { label: "Icon, a picture address of CoinGecko. Empty: the explorer's"; placeholder: "https://assets.coingecko.com/coins/images/…"; mono: true; text <=> root.form.icon; }
 }
 
 export component NetworksPage inherits VerticalLayout {

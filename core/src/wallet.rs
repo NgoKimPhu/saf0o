@@ -95,6 +95,8 @@ pub struct Wallet {
     pub(crate) allowance_checks: Mutex<crate::allowances::Checks>,
     /// Records that were reported as slow already.
     pub(crate) slow: Mutex<HashSet<String>>,
+    /// Explorers that were asked for their icon.
+    pub(crate) explorers: Mutex<HashSet<String>>,
     /// Whether a window is open. Balances and prices rest while nobody looks.
     visible: AtomicBool,
     events: broadcast::Sender<Event>,
@@ -132,6 +134,7 @@ impl Wallet {
             tokens: Mutex::default(),
             allowance_checks: Mutex::default(),
             slow: Mutex::default(),
+            explorers: Mutex::default(),
             visible: AtomicBool::new(false),
             events,
         });

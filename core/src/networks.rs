@@ -119,6 +119,11 @@ fn decorate(main: &mut crate::state::Main, id: u64, form: &Form) {
     meta["icon"] = form.icon.trim().into();
 }
 
+/// Networks whose mark is part of the app. They need no icon.
+pub fn has_mark(id: u64) -> bool {
+    matches!(id, 1 | 10 | 100 | 137 | 8453 | 42161 | 84532 | 747474 | 11155111 | 11155420)
+}
+
 /// The color the user chose, from 1 to 8.
 pub fn color(main: &crate::state::Main, id: u64) -> Option<u8> {
     let color = main.networks_meta.ethereum.get(&id.to_string())?["primaryColor"].as_str()?;
@@ -215,7 +220,7 @@ impl Wallet {
 
     fn fetch_icons(self: &Arc<Self>) {
         let wallet = self.clone();
-        tokio::spawn(async move { wallet.load_logos().await });
+        tokio::spawn(async move { tokio::join!(wallet.load_logos(), wallet.load_favicons()) });
     }
 
     /// Removes a network and what is stored for it. Its apps go to Ethereum. Transactions stay in the history.
@@ -385,9 +390,9 @@ mod tests {
         decorate(&mut main, 5, &form(7, icon));
         // The names of the Electron app, so its profile and backups keep their colors.
         assert_eq!(main.networks_meta.ethereum["5"]["primaryColor"], "accent7");
-        assert_eq!((color(&main, 5), logos::icon(&main, 5).as_deref()), (Some(7), Some("1/a.png")));
+        assert_eq!((color(&main, 5), logos::own_icon(&main, 5).as_deref()), (Some(7), Some("1/a.png")));
         decorate(&mut main, 5, &form(0, ""));
-        assert_eq!((color(&main, 5), logos::icon(&main, 5)), (Some(7), None));
+        assert_eq!((color(&main, 5), logos::own_icon(&main, 5)), (Some(7), None));
         assert!(form(1, icon).check().is_ok());
         assert!(form(1, "https://evil.example/a.png").check().is_err(), "that server would learn when the wallet runs");
     }

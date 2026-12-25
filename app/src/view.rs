@@ -16,6 +16,7 @@ use saf0o_core::{
     hardware::Prompt,
     history::{Record, State, paid_fee},
     insight::{self, Facts, Gap, Level, Standing},
+    networks::has_mark,
     now_ms,
     operation::{Mode, Operation, short},
     requests::{Kind, Pending},
@@ -686,10 +687,6 @@ fn accent(main: &Main, chain: u64) -> Option<u32> {
     ACCENTS.get(usize::from(chosen) - 1).copied()
 }
 
-pub fn has_mark(chain: u64) -> bool {
-    chain_mark(chain).is_some()
-}
-
 pub fn chain_color(main: &Main, chain: u64) -> slint::Color {
     slint::Color::from_argb_encoded(match chain {
         1 => 0xff7185c2,
@@ -768,10 +765,37 @@ fn mark(chain: u64) -> slint::Image {
     picture(format!("mark {chain}"), || slint::Image::load_from_svg_data(chain_mark(chain)?).ok())
 }
 
-/// The picture the user chose for a network without a mark.
+/// Puts a light disc behind a dark icon, which nobody would see on the dark screen.
+fn visible(image: slint::Image) -> slint::Image {
+    let Some(mut buffer) = image.to_rgba8() else { return image };
+    let sums = buffer.as_slice().iter().fold((0, 0), |(light, alpha), p| {
+        let (brightest, a) = (u64::from(p.r.max(p.g).max(p.b)), u64::from(p.a));
+        (light + brightest * a, alpha + a)
+    });
+    if sums.0 >= sums.1 * 64 {
+        return image;
+    }
+    let (width, height) = (buffer.width() as i64, buffer.height() as i64);
+    for (at, p) in buffer.make_mut_slice().iter_mut().enumerate() {
+        let (x, y) = (2 * (at as i64 % width) + 1 - width, 2 * (at as i64 / width) + 1 - height);
+        if x * x + y * y <= width.min(height).pow(2) {
+            let blend = |color: u8| ((u32::from(color) * u32::from(p.a) + 230 * (255 - u32::from(p.a))) / 255) as u8;
+            *p = slint::Rgba8Pixel { r: blend(p.r), g: blend(p.g), b: blend(p.b), a: 255 };
+        }
+    }
+    slint::Image::from_rgba8(buffer)
+}
+
+/// The picture the user chose for a network without a mark, or the icon of its explorer.
 fn icon(wallet: &Wallet, main: &Main, chain: u64) -> Option<slint::Image> {
     let (name, bytes) = wallet.network_icon(main, chain).filter(|_| !has_mark(chain))?;
-    let image = picture(format!("icon {name}"), || slint::Image::load_from_data(&bytes, None).ok());
+    let image = picture(name, || match saf0o_core::favicon::pixels(&bytes) {
+        Some((width, height, rgba)) => {
+            let buffer = slint::SharedPixelBuffer::clone_from_slice(&rgba, width, height);
+            Some(visible(slint::Image::from_rgba8(buffer)))
+        }
+        None => slint::Image::load_from_data(&bytes, None).ok().map(visible),
+    });
     (image.size().width > 0).then_some(image)
 }
 
@@ -1235,15 +1259,28 @@ mod tests {
 
     #[test]
     fn bundled_pictures_can_be_drawn() {
-        for chain in [1, 10, 100, 137, 8453, 42161, 747474] {
-            assert!(mark(chain).size().width > 0, "{chain}");
+        // The core asks no explorer for the icon of a network with a mark.
+        for chain in [1, 10, 56, 100, 137, 8453, 42161, 84532, 747474, 11155111, 11155420] {
+            assert_eq!(mark(chain).size().width > 0, has_mark(chain), "{chain}");
         }
-        assert_eq!(mark(56).size().width, 0);
         let vault = "0x696d02db93291651ed510704c9b286841d506987".parse().unwrap();
         let logo = slint::Image::load_from_data(bundled_logo(1, vault).unwrap(), None).unwrap();
         assert_eq!(logo.size().width, 128);
         // The same address on another network is another token.
         assert!(bundled_logo(10, vault).is_none());
+    }
+
+    #[test]
+    fn a_dark_icon_gets_a_light_disc_and_a_light_one_stays() {
+        // A drawn pixel in the middle, nothing around it.
+        let center = |shade: u8| {
+            let mut buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(9, 9);
+            buffer.make_mut_slice()[40] = slint::Rgba8Pixel { r: shade, g: shade, b: shade, a: 255 };
+            let drawn = visible(slint::Image::from_rgba8(buffer)).to_rgba8().unwrap();
+            [0, 39, 40].map(|at| (drawn.as_slice()[at].r, drawn.as_slice()[at].a))
+        };
+        assert_eq!(center(0), [(0, 0), (230, 255), (0, 255)]);
+        assert_eq!(center(200), [(0, 0), (0, 0), (200, 255)]);
     }
 
     #[test]

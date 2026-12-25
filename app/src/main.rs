@@ -63,7 +63,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn shown_network(form: networks::Form) -> NetworkForm {
     NetworkForm {
-        marked: form.id.parse().is_ok_and(view::has_mark),
+        marked: form.id.parse().is_ok_and(networks::has_mark),
         id: form.id.into(),
         name: form.name.into(),
         symbol: form.symbol.into(),

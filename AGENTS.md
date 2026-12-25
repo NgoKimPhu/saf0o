@@ -28,6 +28,7 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 
 - Logos: `core/src/logos.rs` downloads those of held tokens from CoinGecko into the profile's folder `logos`. Where they are is
   the last column of `core/assets/tokens.tsv`. Marks of networks and Yearn's logos are in `app/assets`.
+  Other networks show the icon of their explorer (`core/src/favicon.rs`). A new mark also needs its id in `networks::has_mark`.
 - `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
   run `cargo run -p saf0o-core --example import_check <folder>` on Windows: it prints counts and writes nothing.
 

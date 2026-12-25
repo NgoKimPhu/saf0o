@@ -42,7 +42,7 @@ pub struct Ask<'a> {
     pub body: Option<String>,
     pub limit: usize,
     pub timeout: Duration,
-    /// A host the owner of an ENS name chose. See `is_public`.
+    /// A host the owner of an ENS name chose, or a block explorer. See `is_public`.
     pub gateway: bool,
 }
 
@@ -120,8 +120,8 @@ fn allowed(url: &Url) -> bool {
     url.scheme() == "https" && url.port().is_none() && url.host_str().is_some_and(|host| HOSTS.contains(&host))
 }
 
-/// A named host on the internet, and never this computer or its network. Only for a name the user typed: the host
-/// learns the user's IP address and the name.
+/// A named host on the internet, and never this computer or its network. Only for a name the user typed
+/// and the explorers of networks: the host learns the user's IP address, and the name.
 fn is_public(url: &Url) -> bool {
     let local = |host: &str| ["localhost", "local", "internal", "lan", "home", "arpa"].contains(&host);
     url.scheme() == "https"

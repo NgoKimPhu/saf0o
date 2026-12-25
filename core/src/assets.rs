@@ -375,6 +375,9 @@ pub(crate) async fn follow_assets(wallet: Weak<Wallet>, mut events: tokio::sync:
             prices = Some(Instant::now());
         }
         if refresh {
+            // Apart, because a slow explorer must not hold the balances back.
+            let icons = wallet.clone();
+            tokio::spawn(async move { icons.load_favicons().await });
             wallet.load_logos().await;
         }
     }

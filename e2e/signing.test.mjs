@@ -548,7 +548,10 @@ test('a sweep sends whole balances and leaves only the fee', async () => {
 
 test('a network from the public list is added only when its node confirms the id', async () => {
   const node = `http://127.0.0.1:${server.address().port}`
-  web.replies = { 'chainlist.org/rpcs.json': [{ chainId: 77, name: 'Test net', nativeCurrency: { symbol: 'TST', decimals: 18 }, rpc: ['https://node.example'], isTestnet: true }] }
+  web.replies = { 'chainlist.org/rpcs.json': [{ chainId: 77, name: 'Test net', nativeCurrency: { symbol: 'TST', decimals: 18 }, rpc: ['https://node.example'], explorers: [{ url: 'https://scan.example' }], isTestnet: true }] }
+  const png = Buffer.concat([Buffer.from('89504e470d0a1a0a0000000d49484452', 'hex'), Buffer.from('0000002000000020', 'hex')])
+  web.replies['scan.example/icon.png'] = png
+  web.replies['scan.example/'] = Buffer.from('<link rel="icon" sizes="32x32" href="/icon.png">')
   const json = (value) => JSON.stringify(value).replaceAll(' ', '\\u0020')
   const { Ok: form } = await wallet.command('look-up 77')
   assert.deepEqual([form.name, form.nodes, form.testnet], ['Test net', 'https://node.example', true])
@@ -556,6 +559,10 @@ test('a network from the public list is added only when its node confirms the id
   chain.id = '0x4d'
   assert.equal(await wallet.command(`create-network ${json({ ...form, nodes: node })}`), null)
   assert.match(await wallet.command(`create-network ${json({ ...form, nodes: node })}`), /already/)
+  // It has no icon, so it gets the one of its explorer. Ethereum has a mark, so nobody asks etherscan.io.
+  const icon = await until(() => readFile(path.join(directory, 'logos/site-scan.example')).catch(() => null))
+  assert.deepEqual(icon, png)
+  assert.ok(!web.asked.some(({ place }) => place.startsWith('etherscan.io/')))
   assert.equal((await request('wallet_switchEthereumChain', [{ chainId: '0x4d' }])).error, undefined)
 
   assert.equal(await wallet.command(`change-network ${json({ ...form, name: 'Renamed', symbol: 'NEW' })}`), null)

@@ -75,6 +75,9 @@ device: an owner of one must try it first. No new crate was needed.
       permit, the order of RPC addresses, search in balances and contacts, declining all requests, the warning about much money
       behind a key on this computer, reset, color and icon of a network, the link to the companion, waiting requests in the
       account list, copy buttons, how a contact was checked
+- [x] New, not from the old app (owner, 2026-12-25): a network without a mark or a chosen icon shows the icon of its explorer,
+      `core/src/favicon.rs`. The explorer learns the user's IP address, so only networks that are on ask. Explorers behind
+      Cloudflare often refuse programs (sonicscan.org, apescan.io); do not work around that, the network keeps its dot
 - [x] Local HTTP API and paired native clients: `core/src/api/http.rs`, `native_auth.rs`
 - [x] The arrangement of the screens: the wallet panel (`app/tray`) and the control panel beside it (`app/dash`), gas prices, the QR
       code to receive, hidden balances, logos of tokens and networks, the search in the account list, the slides between panels
