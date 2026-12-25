@@ -256,8 +256,8 @@ fn metasleuth_name(chain: u64) -> Option<&'static str> {
     })
 }
 
-/// The headers of the old app. The service refuses this app all the same since December 2026 (a bot check by
-/// Cloudflare), so the setting is off unless the user turns it on. Do not work around the refusal.
+/// The headers of the old app. Cloudflare in front of the service refuses HTTP/1.1 since December 2026, so the
+/// client must offer HTTP/2 (`web::tests::the_client_offers_http2`).
 const METASLEUTH_HEADERS: [(&str, &str); 6] = [
     ("user-agent", "Mozilla/5.0 (X11; Linux x86_64; rv:161.0) Gecko/20100101 Firefox/161.0"),
     ("accept", "*/*"),

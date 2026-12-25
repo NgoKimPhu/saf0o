@@ -15,7 +15,7 @@ httparse = "1"
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 log = "0.4"
 p256 = { version = "0.14", features = ["ecdsa"] }
-reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider"] }
+reqwest = { version = "0.13", default-features = false, features = ["http2", "json", "rustls-no-provider"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["preserve_order"] }

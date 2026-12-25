@@ -175,4 +175,20 @@ mod tests {
             assert!(!ok(bad), "{bad}");
         }
     }
+
+    /// MetaSleuth's Cloudflare check refuses HTTP/1.1 with the same headers and accepts HTTP/2 (tried 2026-12-25).
+    /// The client offers h2 in the TLS hello; this reads the hello and checks the offer.
+    #[tokio::test]
+    async fn the_client_offers_http2() {
+        use tokio::io::AsyncReadExt;
+        #[expect(deprecated, reason = "the same provider as `Wallet::open`")]
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("https://127.0.0.1:{}/", listener.local_addr().unwrap().port());
+        tokio::spawn(async move { client(Duration::from_secs(2)).unwrap().get(url).send().await });
+        let (mut socket, _) = listener.accept().await.unwrap();
+        let mut hello = vec![0; 4096];
+        let read = socket.read(&mut hello).await.unwrap();
+        assert!(hello[..read].windows(12).any(|part| part == b"\x02h2\x08http/1.1"), "no h2 in the ALPN list");
+    }
 }

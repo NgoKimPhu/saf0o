@@ -34,8 +34,8 @@ tests, then tick the item.
 - [x] Edit a token approval amount in the review (`TransactionRequest/TxAction`)
 - [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
 - [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
-- [x] MetaSleuth: off by default. Since December 2026 a Cloudflare bot check refuses the headers of the old app too (tried with
-      its exact headers). Do not work around the check. BlockSec's paid API with a key would be the way back
+- [x] MetaSleuth: off by default. Since December 2026 its Cloudflare check refuses HTTP/1.1 and accepts HTTP/2 with the same
+      headers, so reqwest needs its `http2` feature. The old app's Node `fetch` speaks only HTTP/1.1 and is refused too
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets

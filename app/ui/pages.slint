@@ -1367,7 +1367,7 @@ export component SettingsPage inherits VerticalLayout {
                     Toggle { text: "Remember recent recipients"; detail: "Turning it off empties the list"; checked: settings.remember; toggled(on) => { root.set-flag("rememberRecentRecipients", on); } }
                     Label { text: "Address checks"; font-weight: 600; }
                     Paragraph { font-size: 13px; text: "Each review asks these services about its addresses, so they see which ones you use."; }
-                    Toggle { text: "Labels and risk from MetaSleuth"; detail: "It refuses this app at the moment"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
+                    Toggle { text: "Labels and risk from MetaSleuth"; checked: settings.metasleuth; toggled(on) => { root.set-flag("metasleuthLabels", on); } }
                     Toggle { text: "Age and use from Etherscan"; detail: settings.etherscan-key ? "Uses your API key" : "Needs a free API key"; checked: settings.etherscan; toggled(on) => { root.set-flag("etherscanReputation", on); } }
                     if settings.etherscan: KeyField { label: "Etherscan API key"; saved: settings.etherscan-key; save(key) => { root.set-key("etherscan", key); } }
                 }
