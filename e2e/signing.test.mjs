@@ -541,7 +541,9 @@ test('a sweep sends whole balances and leaves only the fee', async () => {
   const fee = operation.gas_limits.reduce((sum, gas) => sum + BigInt(gas) * BigInt(operation.fees.max), 0n)
   assert.equal(value + fee, chain.balance, 'nothing may stay behind but the fee')
   assert.equal(await wallet.command('approve confirmed'), null)
-  const [token, coin] = chain.mined.map((raw) => Transaction.from(raw))
+  // The wallet may send the same signed bytes again until the node confirms them, so a repeat is not another payment.
+  const [token, coin, ...more] = [...new Set(chain.mined)].map((raw) => Transaction.from(raw))
+  assert.deepEqual(more, [])
   assert.deepEqual([token.to, token.data.slice(-1)], [TOKEN, '7'])
   assert.deepEqual([coin.to, coin.value], [OTHER, value])
 })
