@@ -31,6 +31,9 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
   run `cargo run -p saf0o-core --example import_check <folder>` on Windows: it prints counts and writes nothing.
 
+- Reset (Settings, Advanced) writes a marker file `reset`; the next start deletes the profile's own files (`core/src/backup.rs`).
+  The Electron app's files stay and are not taken over again. Try it only with a throwaway profile.
+
 ## Rules
 - The profile JSON keeps the Electron app's `main` shape, and unknown fields are preserved.
 - Protocol names with `saf0o-native` in them are fixed: local programs use them.
