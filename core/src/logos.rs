@@ -20,7 +20,7 @@ const MAX_BYTES: usize = 64 * 1024;
 const MAX_PIXELS: usize = 256;
 
 /// Number and file name of a logo at CoinGecko, from the address a token list gives. No other host is asked.
-fn id(address: &str) -> Option<String> {
+pub(crate) fn id(address: &str) -> Option<String> {
     let mut parts = address.strip_prefix(PLACE)?.split(['?', '#']).next()?.split('/');
     let (number, _size, name) = (parts.next()?, parts.next()?, parts.next()?);
     (parts.next().is_none() && !name.is_empty() && number.parse::<u32>().is_ok()).then(|| format!("{number}/{name}"))
@@ -42,6 +42,11 @@ fn find(main: &Main, chain: u64, token: Option<Address>) -> Option<String> {
         id(found["logoURI"].as_str()?)
     };
     assets::listed_logo(chain, token).map(str::to_owned).or_else(added)
+}
+
+/// The picture the user chose for a network.
+pub(crate) fn icon(main: &Main, chain: u64) -> Option<String> {
+    id(main.networks_meta.ethereum.get(&chain.to_string())?["icon"].as_str()?)
 }
 
 /// A PNG or JPEG with few pixels. A small file can claim a size that fills the memory when it is decoded.
@@ -74,6 +79,18 @@ impl Wallet {
         self.folder().join("logos").join(format!("{chain}-{token}"))
     }
 
+    /// Named by the number of the picture, so a new choice is a new file.
+    fn icon_file(&self, icon: &str) -> PathBuf {
+        self.folder().join("logos").join(format!("icon-{}", icon.split('/').next().unwrap_or_default()))
+    }
+
+    /// The icon of a network, if it is on this computer, with a name for it.
+    pub fn network_icon(&self, main: &Main, chain: u64) -> Option<(String, Vec<u8>)> {
+        let icon = icon(main, chain)?;
+        let bytes = std::fs::read(self.icon_file(&icon)).ok().filter(|bytes| is_small_picture(bytes))?;
+        Some((icon, bytes))
+    }
+
     /// The logo of a holding, if it is on this computer.
     pub fn logo(&self, holding: &Holding) -> Option<Vec<u8>> {
         std::fs::read(self.logo_file(holding.chain, holding.token)).ok().filter(|bytes| is_small_picture(bytes))
@@ -87,7 +104,10 @@ impl Wallet {
             held.sort_by(|a, b| b.usd().unwrap_or_default().total_cmp(&a.usd().unwrap_or_default()));
             let files = held.into_iter().map(|held| (held.chain, held.token, self.logo_file(held.chain, held.token)));
             let files = files.filter(|(.., file)| !file.exists());
-            files.filter_map(|(chain, token, file)| Some((find(main, chain, token)?, file))).collect()
+            let logos = files.filter_map(|(chain, token, file)| Some((find(main, chain, token)?, file)));
+            let icons = main.networks.ethereum.values().filter_map(|chain| icon(main, chain.id));
+            let icons = icons.map(|icon| (icon.clone(), self.icon_file(&icon))).filter(|(_, file)| !file.exists());
+            icons.chain(logos).collect()
         });
         if missing.is_empty() || std::fs::create_dir_all(self.folder().join("logos")).is_err() {
             return;

@@ -63,6 +63,7 @@ const VERSION: &str = env!("CARGO_PKG_VERSION");
 
 fn shown_network(form: networks::Form) -> NetworkForm {
     NetworkForm {
+        marked: form.id.parse().is_ok_and(view::has_mark),
         id: form.id.into(),
         name: form.name.into(),
         symbol: form.symbol.into(),
@@ -70,6 +71,8 @@ fn shown_network(form: networks::Form) -> NetworkForm {
         explorer: form.explorer.into(),
         nodes: form.nodes.into(),
         testnet: form.testnet,
+        color: form.color.into(),
+        icon: form.icon.into(),
     }
 }
 
@@ -82,6 +85,8 @@ fn typed_network(form: NetworkForm) -> networks::Form {
         explorer: form.explorer.into(),
         nodes: form.nodes.into(),
         testnet: form.testnet,
+        color: form.color.try_into().unwrap_or_default(),
+        icon: form.icon.into(),
     }
 }
 
@@ -1466,6 +1471,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     app.set_open(!cfg!(windows));
     app.global::<Theme>().set_motion(platform::motion());
     app.set_version(slint::format!("Version {VERSION}"));
+    app.global::<Looks>().set_colors(view::accents());
     if let Some(size) = platform::tray_icon_size() {
         tray.set_icon_size(size);
     }

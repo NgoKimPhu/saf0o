@@ -9,7 +9,7 @@ use url::Url;
 use crate::{
     Wallet,
     abi::is_visible,
-    chains,
+    chains, logos,
     provider::{Currency, NewChain},
     rpc::{RpcError, RpcResult, quantity},
     web::Ask,
@@ -28,6 +28,12 @@ pub struct Form {
     /// Up to 5 node addresses, one on each line. Only for a new network.
     pub nodes: String,
     pub testnet: bool,
+    /// One of the 8 colors a network can have, or 0. Only networks without a mark of their own show it.
+    #[serde(default)]
+    pub color: u8,
+    /// Address of a picture at CoinGecko, or empty.
+    #[serde(default)]
+    pub icon: String,
 }
 
 fn failed(message: impl Into<String>) -> RpcError {
@@ -80,6 +86,7 @@ fn listed(list: &Value, id: u64) -> RpcResult<Form> {
         explorer: explorers.find(usable).unwrap_or_default().into(),
         nodes: nodes.into_iter().take(5).map(|(_, url)| url).collect::<Vec<_>>().join("\n"),
         testnet: chain["isTestnet"] == true,
+        ..Form::default()
     })
 }
 
@@ -94,8 +101,28 @@ impl Form {
         if !explorer.is_empty() && !Url::parse(explorer).is_ok_and(|url| url.scheme() == "https") {
             return Err(failed("The explorer needs an https address"));
         }
+        if !self.icon.trim().is_empty() && logos::id(self.icon.trim()).is_none() {
+            return Err(failed(
+                "The icon must be a picture address that starts with https://assets.coingecko.com/coins/images/",
+            ));
+        }
         Ok((name, symbol, decimals, explorer.into()))
     }
+}
+
+/// Color and icon, in the fields of the Electron app.
+fn decorate(main: &mut crate::state::Main, id: u64, form: &Form) {
+    let meta = main.networks_meta.ethereum.entry(id.to_string()).or_insert_with(|| json!({}));
+    if (1..=8).contains(&form.color) {
+        meta["primaryColor"] = format!("accent{}", form.color).into();
+    }
+    meta["icon"] = form.icon.trim().into();
+}
+
+/// The color the user chose, from 1 to 8.
+pub fn color(main: &crate::state::Main, id: u64) -> Option<u8> {
+    let color = main.networks_meta.ethereum.get(&id.to_string())?["primaryColor"].as_str()?;
+    color.strip_prefix("accent")?.parse().ok().filter(|color| (1..=8).contains(color))
 }
 
 impl Wallet {
@@ -120,6 +147,13 @@ impl Wallet {
                 explorer: chain.explorer.clone(),
                 nodes: String::new(),
                 testnet: chain.is_testnet,
+                color: color(main, id).unwrap_or_default(),
+                // Another address would never be used, and would stop the user from saving.
+                icon: meta
+                    .and_then(|meta| meta["icon"].as_str())
+                    .filter(|icon| logos::id(icon).is_some())
+                    .unwrap_or_default()
+                    .into(),
             })
         })
     }
@@ -152,7 +186,9 @@ impl Wallet {
             for (index, url) in nodes.iter().filter(|url| **url != first).enumerate() {
                 chain.connection.endpoints.push(crate::state::Endpoint::custom(index + 2, url));
             }
+            decorate(main, id, form);
         });
+        self.fetch_icons();
         Ok(())
     }
 
@@ -171,8 +207,15 @@ impl Wallet {
                 (holding.symbol, holding.decimals) = (symbol.clone(), decimals);
             }
             (currency["symbol"], currency["decimals"]) = (symbol.into(), decimals.into());
+            decorate(main, id, form);
         });
+        self.fetch_icons();
         Ok(())
+    }
+
+    fn fetch_icons(self: &Arc<Self>) {
+        let wallet = self.clone();
+        tokio::spawn(async move { wallet.load_logos().await });
     }
 
     /// Removes a network and what is stored for it. Its apps go to Ethereum. Transactions stay in the history.
@@ -325,5 +368,27 @@ mod tests {
         assert_eq!(found(&entry("USDX", "0x16e360")).unwrap().usd, Some(3.0));
         assert_eq!(found(&entry("USDX", "0x0")), None);
         assert_eq!(found(&entry("\u{200b}", "0x1")), None);
+    }
+
+    #[test]
+    fn a_network_keeps_its_look_and_only_known_pictures_are_taken() {
+        let mut main = crate::state::Main::default();
+        let icon = "https://assets.coingecko.com/coins/images/1/large/a.png";
+        let form = |color, icon: &str| Form {
+            name: "Test".into(),
+            symbol: "T".into(),
+            decimals: "18".into(),
+            color,
+            icon: icon.into(),
+            ..Form::default()
+        };
+        decorate(&mut main, 5, &form(7, icon));
+        // The names of the Electron app, so its profile and backups keep their colors.
+        assert_eq!(main.networks_meta.ethereum["5"]["primaryColor"], "accent7");
+        assert_eq!((color(&main, 5), logos::icon(&main, 5).as_deref()), (Some(7), Some("1/a.png")));
+        decorate(&mut main, 5, &form(0, ""));
+        assert_eq!((color(&main, 5), logos::icon(&main, 5)), (Some(7), None));
+        assert!(form(1, icon).check().is_ok());
+        assert!(form(1, "https://evil.example/a.png").check().is_err(), "that server would learn when the wallet runs");
     }
 }

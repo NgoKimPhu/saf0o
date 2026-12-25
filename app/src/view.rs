@@ -664,6 +664,23 @@ pub fn asset_key(holding: &Holding) -> String {
 }
 
 /// The colours the Electron app gave to networks.
+/// The colors of the Electron app that a user can give to a network.
+const ACCENTS: [u32; 8] =
+    [0xff00a880, 0xffddb467, 0xffa6b1b5, 0xffdf8377, 0xff87a880, 0xff9b8cb6, 0xff8ab5c7, 0xff707a72];
+
+pub fn accents() -> ModelRc<slint::Color> {
+    model(ACCENTS.map(slint::Color::from_argb_encoded))
+}
+
+fn accent(main: &Main, chain: u64) -> Option<u32> {
+    let chosen = saf0o_core::networks::color(main, chain).filter(|_| !has_mark(chain))?;
+    ACCENTS.get(usize::from(chosen) - 1).copied()
+}
+
+pub fn has_mark(chain: u64) -> bool {
+    chain_mark(chain).is_some()
+}
+
 pub fn chain_color(main: &Main, chain: u64) -> slint::Color {
     slint::Color::from_argb_encoded(match chain {
         1 => 0xff7185c2,
@@ -673,6 +690,7 @@ pub fn chain_color(main: &Main, chain: u64) -> slint::Color {
         8453 => 0xff5877c6,
         42161 => 0xff5689ba,
         747474 => 0xff9b8b61,
+        _ if accent(main, chain).is_some() => accent(main, chain).unwrap_or_default(),
         _ if main.chain(chain).is_some_and(|chain| chain.is_testnet) => 0xffb39a64,
         _ => 0xff707a72,
     })
@@ -739,6 +757,13 @@ fn picture(key: String, load: impl FnOnce() -> Option<slint::Image>) -> slint::I
 
 fn mark(chain: u64) -> slint::Image {
     picture(format!("mark {chain}"), || slint::Image::load_from_svg_data(chain_mark(chain)?).ok())
+}
+
+/// The picture the user chose for a network without a mark.
+fn icon(wallet: &Wallet, main: &Main, chain: u64) -> Option<slint::Image> {
+    let (name, bytes) = wallet.network_icon(main, chain).filter(|_| !has_mark(chain))?;
+    let image = picture(format!("icon {name}"), || slint::Image::load_from_data(&bytes, None).ok());
+    (image.size().width > 0).then_some(image)
 }
 
 fn is_ether(holding: &Holding) -> bool {
@@ -1123,7 +1148,8 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let mut chains: Vec<_> = main.networks.ethereum.values().collect();
     chains.sort_by_key(|chain| (!chain.on, chain.id));
     let network = |chain: &&saf0o_core::state::Chain| NetworkItem {
-        mark: mark(chain.id),
+        picture: icon(wallet, &main, chain.id).is_some(),
+        mark: icon(wallet, &main, chain.id).unwrap_or_else(|| mark(chain.id)),
         color: chain_color(&main, chain.id),
         id: chain.id.to_string().into(),
         name: chain.name.as_str().into(),
