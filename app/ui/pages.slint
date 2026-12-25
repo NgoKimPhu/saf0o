@@ -81,6 +81,7 @@ export component ControlPage inherits VerticalLayout {
                 LinkRow { glyph: Glyph.tokens; text: "Tokens"; clicked => { root.go(Page.token); } }
                 LinkRow { glyph: Glyph.search; text: "Read-only inspector"; clicked => { root.go(Page.inspect); } }
                 LinkRow { glyph: Glyph.file; text: "Contracts"; clicked => { root.go(Page.deploy); } }
+                LinkRow { glyph: Glyph.external; text: "Browser companion"; detail: "Chrome, Firefox"; clicked => { root.link("https://github.com/NgoKimPhu/saf0o-companion/releases"); } }
                 LinkRow { glyph: Glyph.lock; text: "Backup and restore"; clicked => { root.go(Page.backup); } }
             }
         }
