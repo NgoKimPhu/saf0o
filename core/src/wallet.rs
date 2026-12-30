@@ -149,6 +149,7 @@ impl Wallet {
         tokio::spawn(crate::history::follow_blocks(Arc::downgrade(&wallet), wallet.events()));
         tokio::spawn(crate::assets::follow_assets(Arc::downgrade(&wallet), wallet.events()));
         tokio::spawn(crate::activity::follow_activity(Arc::downgrade(&wallet)));
+        tokio::spawn(crate::ens::follow_names(Arc::downgrade(&wallet)));
         tokio::spawn(crate::lock::watch(Arc::downgrade(&wallet)));
         Ok(wallet)
     }

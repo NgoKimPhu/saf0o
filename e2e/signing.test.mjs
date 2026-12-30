@@ -758,3 +758,33 @@ test('source code leaves only when it is the code on chain, and its state is fol
   assert.equal(job.destinations.find(({ destination }) => destination === 'blockscout-forwarded').explorerUrl, 'https://eth.blockscout.com/address/x')
   assert.ok(!JSON.stringify(job).includes('contract A {}'), 'the source is not stored')
 })
+
+test('an account gets the ENS name it chose, also one chosen for all networks', async () => {
+  const [plain, everywhere, liar] = ['a1', 'a2', 'a3'].map((byte) => '0x' + byte.repeat(20))
+  const coder = AbiCoder.defaultAbiCoder()
+  const text = (name) => coder.encode(['string'], [name])
+  chain.ens = { 'plain.eth': plain, 'every.eth': everywhere, 'famous.eth': TOKEN, reverse: TOKEN }
+  chain.reverse = { [plain]: 'plain.eth', [liar]: 'famous.eth' }
+  // Only the resolver of "reverse" knows the name for all networks. The registry has no record for that address.
+  const resolver = '0x' + '0'.repeat(39) + '1'
+  const wild = new Interface(['function resolve(bytes, bytes)'])
+  chain.call = {
+    [resolver]: (data) => {
+      if (data.startsWith('0x01ffc9a7')) return '0x' + word(1)
+      const [name, question] = wild.decodeFunctionData('resolve', data)
+      const encoded = (owner) => dnsEncode(`${owner.slice(2)}.addr.reverse`)
+      const claimed = { [encoded(plain)]: 'plain.eth', [encoded(everywhere)]: 'every.eth', [encoded(liar)]: 'famous.eth' }[name]
+      if (question.startsWith('0x691f3431')) return coder.encode(['bytes'], [text(claimed ?? '')])
+      const address = Object.entries(chain.ens).find(([known]) => dnsEncode(known) === name)?.[1]
+      return coder.encode(['bytes'], ['0x' + word(address ?? 0)])
+    }
+  }
+  // This selects another account, so it comes after the tests that sign.
+  for (const address of [plain, everywhere, liar]) await wallet.command(`account ${address}`)
+  const accounts = async () => {
+    const { accounts } = JSON.parse(await readFile(path.join(directory, 'state.json')))
+    return accounts[plain]?.ensName && accounts[everywhere]?.ensName && accounts
+  }
+  const saved = await until(accounts, Boolean, 1000)
+  assert.deepEqual([plain, everywhere, liar].map((address) => saved[address].ensName), ['plain.eth', 'every.eth', undefined])
+})

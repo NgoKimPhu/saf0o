@@ -1,10 +1,10 @@
 //! ENS names, read from Ethereum through the user's own node.
 
-use std::time::Duration;
+use std::{collections::HashMap, sync::Weak, time::Duration};
 
 use alloy_primitives::{Address, B256, Bytes, U256, address, hex, keccak256};
 use serde_json::{Value, json};
-use tokio::time::timeout;
+use tokio::time::{Instant, sleep, timeout};
 
 use crate::{
     Wallet, abi,
@@ -23,6 +23,9 @@ const MAX_LOOKUPS: usize = 4;
 const MAX_GATEWAYS: usize = 4;
 /// A review does not wait longer than this for a name.
 const LOOKUP_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long the name of an own account counts, and the wait after a failed lookup.
+const NAME_AGE: Duration = Duration::from_secs(60 * 60);
+const NAME_RETRY: Duration = Duration::from_secs(60);
 
 fn failed(message: impl Into<String>) -> RpcError {
     RpcError::new(-32000, message)
@@ -158,16 +161,13 @@ impl Wallet {
         self.ens_address(REGISTRY, abi::encode(hex!("0178b8bf"), &[node])).await
     }
 
-    /// The address of a name with an own record on Ethereum.
-    async fn address_on_chain(&self, name: &str) -> RpcResult<Option<Address>> {
-        let node = name_hash(name);
-        let Some(resolver) = self.resolver(node).await? else { return Ok(None) };
-        self.ens_address(resolver, abi::encode(hex!("3b3b57de"), &[node])).await
-    }
-
-    /// The address of any name. May ask servers that the name's owner chose.
-    async fn address_of_name(&self, name: &str) -> RpcResult<Option<Address>> {
-        let question = abi::encode(hex!("3b3b57de"), &[name_hash(name)]);
+    /// Asks the resolver of a name. Only with `servers` it may ask servers that the name's owner chose.
+    async fn ask_name(&self, name: &str, selector: [u8; 4], servers: bool) -> RpcResult<Option<Bytes>> {
+        let question = abi::encode(selector, &[name_hash(name)]);
+        let call = async |to, data: Bytes| match servers {
+            true => self.ens_call_out(to, data).await,
+            false => self.ens_call(to, &data).await,
+        };
         // The name itself, or the nearest one above it that answers for all names below.
         let mut above = name;
         let resolver = loop {
@@ -181,20 +181,25 @@ impl Wallet {
         // Old resolvers do not know this question and fail.
         let supports = self.ens_call(resolver, &supports).await;
         let is_wild = supports.is_ok_and(|answer| answer.len() == 32 && answer[31] == 1);
-        let answer = if is_wild {
+        if is_wild {
             let encoded = dns_name(name).ok_or_else(|| failed("The name is too long"))?;
-            let answer = match self.ens_call_out(resolver, encode_two(RESOLVE, &encoded, &question)).await {
+            let answer = match call(resolver, encode_two(RESOLVE, &encoded, &question)).await {
                 // The resolver of "eth" fails like this for a name that nobody has.
                 Err(error) if error.code == 3 || error.message.contains("revert") => return Ok(None),
                 answer => answer?,
             };
-            number(&answer, 0).and_then(|at| bytes_at(&answer, at)).unwrap_or_default().to_vec().into()
+            let inner = number(&answer, 0).and_then(|at| bytes_at(&answer, at)).unwrap_or_default();
+            Ok(Some(inner.to_vec().into()))
         } else if above == name {
-            self.ens_call_out(resolver, question).await?
+            call(resolver, question).await.map(Some)
         } else {
-            return Ok(None);
-        };
-        Ok(if answer.len() == 32 { to_address(U256::from_be_slice(&answer)) } else { None })
+            Ok(None)
+        }
+    }
+
+    async fn address_of_name(&self, name: &str, servers: bool) -> RpcResult<Option<Address>> {
+        let answer = self.ask_name(name, hex!("3b3b57de"), servers).await?.filter(|answer| answer.len() == 32);
+        Ok(answer.and_then(|answer| to_address(U256::from_be_slice(&answer))))
     }
 
     /// The address a name stands for.
@@ -204,29 +209,69 @@ impl Wallet {
         if !self.chains.is_connected(1) {
             return Err(failed("Names need a connection to Ethereum. Enter the address"));
         }
-        let found = timeout(RESOLVE_TIMEOUT, self.address_of_name(&name)).await;
+        let found = timeout(RESOLVE_TIMEOUT, self.address_of_name(&name, true)).await;
         let found =
             found.ok().and_then(Result::ok).ok_or_else(|| failed("The name could not be looked up. Try again"))?;
         found.ok_or_else(|| failed(format!("{name} has no address on Ethereum. Enter the address")))
     }
 
     /// The name an address chose for itself. Anyone can claim any name, so it counts only when the name points
-    /// back to the address. Never asks other servers: a stranger could learn who looks at their address.
+    /// back to the address.
+    async fn chosen_name(&self, address: Address, servers: bool) -> RpcResult<Option<String>> {
+        // Without an own record, the resolver of "reverse" gives the name the address chose for all networks.
+        let reverse = format!("{}.addr.reverse", hex::encode(address));
+        let Some(data) = self.ask_name(&reverse, hex!("691f3431"), servers).await? else { return Ok(None) };
+        let Some(claimed) = abi::decode_text(&data) else { return Ok(None) };
+        // A name that is not in its normal form is not the name it seems to be.
+        let Some(name) = normalize(&claimed).filter(|name| *name == claimed) else { return Ok(None) };
+        Ok((self.address_of_name(&name, servers).await? == Some(address)).then_some(name))
+    }
+
+    /// Never asks other servers: a stranger could learn who looks at their address.
     pub(crate) async fn name_of_address(&self, address: Address) -> Option<String> {
         if !self.chains.is_connected(1) {
             return None;
         }
-        let look = async {
-            let node = name_hash(&format!("{}.addr.reverse", hex::encode(address)));
-            let resolver = self.resolver(node).await.ok()??;
-            let call = json!([{ "to": resolver, "data": abi::encode(hex!("691f3431"), &[node]) }, "latest"]);
-            let data: Bytes = serde_json::from_value(self.chains.request(1, "eth_call", call).await.ok()?).ok()?;
-            let claimed = abi::decode_text(&data)?;
-            // A name that is not in its normal form is not the name it seems to be.
-            let name = normalize(&claimed).filter(|name| *name == claimed)?;
-            (self.address_on_chain(&name).await.ok()? == Some(address)).then_some(name)
-        };
-        timeout(LOOKUP_TIMEOUT, look).await.ok()?
+        timeout(LOOKUP_TIMEOUT, self.chosen_name(address, false)).await.ok()?.ok()?
+    }
+}
+
+/// Keeps the ENS name of each account up to date, in the field the Electron app used.
+pub(crate) async fn follow_names(wallet: Weak<Wallet>) {
+    let mut next: HashMap<Address, Instant> = HashMap::new();
+    loop {
+        sleep(Duration::from_secs(2)).await;
+        let Some(wallet) = wallet.upgrade() else { return };
+        if !wallet.chains.is_connected(1) {
+            continue;
+        }
+        let accounts: Vec<String> = wallet.read(|main| main.accounts.keys().cloned().collect());
+        for id in accounts {
+            let Ok(address) = id.parse::<Address>() else { continue };
+            if next.get(&address).is_some_and(|at| *at > Instant::now()) {
+                continue;
+            }
+            // A watched address can be a stranger's.
+            let look = wallet.chosen_name(address, wallet.can_sign_for(address));
+            let found = timeout(RESOLVE_TIMEOUT, look).await;
+            let Ok(Ok(name)) = found else {
+                // The name from before stays.
+                next.insert(address, Instant::now() + NAME_RETRY);
+                continue;
+            };
+            next.insert(address, Instant::now() + NAME_AGE);
+            let name = name.map_or(Value::Null, Value::from);
+            if wallet.read(|main| main.accounts.get(&id).is_some_and(|account| account["ensName"] != name)) {
+                wallet.update(|main| {
+                    if let Some(account) = main.accounts.get_mut(&id).and_then(Value::as_object_mut) {
+                        match name {
+                            Value::Null => account.remove("ensName"),
+                            name => account.insert("ensName".into(), name),
+                        };
+                    }
+                });
+            }
+        }
     }
 }
 

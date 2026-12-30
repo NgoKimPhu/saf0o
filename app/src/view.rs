@@ -903,7 +903,10 @@ fn account(wallet: &Wallet, main: &Main, id: &str) -> Option<AccountItem> {
     Some(AccountItem {
         id: address.to_string().into(),
         name: stored["name"].as_str().filter(|name| !name.is_empty()).unwrap_or("Account").into(),
-        address: short(address).into(),
+        address: match stored["ensName"].as_str() {
+            Some(name) => format!("{name} · {}", short(address)).into(),
+            None => short(address).into(),
+        },
         kind: kind.into(),
         total: usd(total),
         exposed: is_exposed(kind, total),
@@ -1135,7 +1138,7 @@ pub fn refresh(app: &App, wallet: &Wallet) {
         app.set_managed(managed.clone());
     }
     let filter = app.get_account_filter();
-    let fits = |account: &&AccountItem| matches([&account.name, &account.id, &account.kind], &filter);
+    let fits = |account: &&AccountItem| matches([&account.name, &account.address, &account.id, &account.kind], &filter);
     app.set_choices(model(accounts.iter().filter(fits).cloned()));
     app.set_accounts(model(accounts));
     // A phrase, or an old key file that holds several keys.

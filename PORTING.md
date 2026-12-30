@@ -25,6 +25,8 @@ tests, then tick the item.
 - [x] ENS names in Send, contacts, watched accounts and reviews (`main/nebula`, `resolveEnsName`)
 - [x] ENS names that live on other servers, such as `*.base.eth` (CCIP read, wildcards). Tried with real servers. Only for a name
       the user types: reviews never ask such a server, because a stranger could learn who looks at their address
+- [x] ENS names of the own accounts, also the one chosen for all networks (ENSIP-19). Other servers are asked only for accounts
+      this wallet can sign for
 - [x] ENS names with other letters than a-z: `core/src/names.rs`, tables from `scripts/name-tables.mjs`
 - [x] Desktop notifications for finished transactions. Windows: `Shell_NotifyIconW` with an own hidden window, because Slint
       keeps its tray icon private (`main/notifications`, `transactionNotifications`)
