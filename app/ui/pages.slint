@@ -603,7 +603,7 @@ export component AddPage inherits VerticalLayout {
                 Action { text: "Create a single private key"; clicked => { root.generate-key(); kind = AddKind.single; } }
                 Action { text: "Watch an address"; clicked => { kind = AddKind.watch; } }
                 if signers.length > 0: Divider {}
-                if signers.length > 0: Muted { text: "More accounts of a phrase you have"; }
+                if signers.length > 0: Muted { text: "More accounts of a phrase or key file you have"; }
                 for signer in signers: Action { text: signer.name; clicked => { root.open-phrase(signer.id); } }
             }
             if kind == AddKind.create: VerticalLayout {

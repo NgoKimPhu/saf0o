@@ -141,6 +141,7 @@ impl Wallet {
             visible: AtomicBool::new(false),
             events,
         });
+        wallet.list_lost_keys();
         // The identity must be on disk before a companion pins it.
         wallet.save()?;
         wallet.sync_chains();

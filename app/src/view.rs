@@ -1138,7 +1138,8 @@ pub fn refresh(app: &App, wallet: &Wallet) {
     let fits = |account: &&AccountItem| matches([&account.name, &account.id, &account.kind], &filter);
     app.set_choices(model(accounts.iter().filter(fits).cloned()));
     app.set_accounts(model(accounts));
-    let signers = wallet.signers.list().into_iter().filter(|signer| signer.kind == saf0o_core::signers::Kind::Seed);
+    // A phrase, or an old key file that holds several keys.
+    let signers = wallet.signers.list().into_iter().filter(|signer| signer.addresses.len() > 1);
     app.set_signers(model(signers.map(|signer| {
         SignerItem {
             id: signer.id.into(),

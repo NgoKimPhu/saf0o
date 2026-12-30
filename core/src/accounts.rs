@@ -55,6 +55,27 @@ impl Wallet {
         Ok(())
     }
 
+    /// Lists the accounts of stored keys that no account uses. The Electron app could leave such a key behind, and then
+    /// the user neither sees it nor can import it again. A key with one listed account is left as the user arranged it.
+    pub(crate) fn list_lost_keys(self: &Arc<Self>) {
+        for signer in self.signers.list() {
+            let listed = |text: &String| self.read(|main| main.accounts.contains_key(&text.to_lowercase()));
+            if signer.addresses.iter().any(listed) {
+                continue;
+            }
+            // The user picks the others of a phrase.
+            let count = if signer.kind == Kind::Seed { 1 } else { signer.addresses.len() };
+            for address in signer.addresses.iter().take(count).filter_map(|text| text.parse().ok()) {
+                self.insert_account(address, "", signer.kind, &signer.id);
+            }
+        }
+        if self.read(Main::current_account).is_none()
+            && let Some(first) = self.read(|main| main.accounts.keys().next().cloned())
+        {
+            self.select_account(&first);
+        }
+    }
+
     pub fn watch_account(self: &Arc<Self>, address: &str, name: &str) -> RpcResult<()> {
         let address = parse_address(address)?;
         if self.read(|main| main.accounts.contains_key(&id(address))) {
@@ -318,6 +339,33 @@ mod tests {
         assert_eq!(wallet.is_last_of_signer(&signer.addresses[0]), Some(signer.id));
         wallet.remove_account(&signer.addresses[0]).unwrap();
         assert!(wallet.signers.list().is_empty());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_stored_key_is_always_listed() {
+        let folder = std::env::temp_dir().join(format!("saf0o-{}", uuid::Uuid::new_v4()));
+        let wallet = Wallet::open(&folder).unwrap();
+        let key = || Secret::from_private_key(&"11".repeat(32)).unwrap();
+        wallet.import_secret(key(), "correct horse", "Lost").unwrap();
+        let phrase = Secret::from_phrase(&Secret::new_phrase()).unwrap();
+        wallet.import_secret(phrase, "correct horse", "").unwrap();
+        let signers = wallet.signers.list();
+        let first = |kind| signers.iter().find(|it| it.kind == kind).unwrap().addresses[0].to_lowercase();
+        // As the Electron app left it: the key file is there, the account is not.
+        wallet.update(|main| main.accounts.clear());
+        wallet.save().unwrap();
+        drop(wallet);
+
+        let wallet = Wallet::open(&folder).unwrap();
+        let mut expected = vec![first(Kind::Ring), first(Kind::Seed)];
+        expected.sort();
+        assert_eq!(wallet.read(|main| main.accounts.keys().cloned().collect::<Vec<_>>()), expected);
+        assert!(wallet.read(Main::current_account).is_some());
+        // The import still refuses the key, so the user must be able to see and remove it.
+        assert!(wallet.import_secret(key(), "correct horse", "").is_err());
+        wallet.remove_account(&first(Kind::Ring)).unwrap();
+        wallet.import_secret(key(), "correct horse", "").unwrap();
         std::fs::remove_dir_all(folder).unwrap();
     }
 
