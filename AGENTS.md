@@ -36,6 +36,10 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - `core/src/import.rs` copies an Electron profile (state version 77) and only reads the old one. To try it on a real profile,
   run `cargo run -p saf0o-core --example import_check <folder>` on Windows: it prints counts and writes nothing.
 
+- The account list comes from `accounts` in the state, but an import is refused because of a file in `signers`. So
+  `Wallet::list_lost_keys` lists every key file without an account at each start.
+- `ensName` of an account is written by `ens::follow_names`, every hour. It is the primary name on Ethereum, not every name
+  that points to the address, and not a name set only on Base.
 - Reset (Settings, Advanced) writes a marker file `reset`; the next start deletes the profile's own files (`core/src/backup.rs`).
   The Electron app's files stay and are not taken over again. Try it only with a throwaway profile.
 
@@ -50,9 +54,13 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
 - MetaSleuth's Cloudflare check refuses HTTP/1.1 and accepts HTTP/2 with the same headers: keep reqwest's `http2` feature.
 
 - `scripts/pictures.sh <folder>` renders every screen. The `glass-*` ones are see-through over a white page: look at them after a
-  change of colors. All colors come from `Theme` in `app/ui/widgets.slint`, most with a second value for a see-through window. It also shows how to build on Linux without fontconfig headers.
+  change of colors. Colors come from `Theme` in `app/ui/widgets.slint`, most with a second value for a see-through window. A new raw
+  `Text` on a page needs `Theme.halo` as its `stroke`; `Label` and the others have it. Slint has no text shadow.
+  The script also shows how to build on Linux without fontconfig headers.
 - `SAF0O_FAKE_DEVICE=<address:port>` in a debug build talks to a hardware wallet over UDP instead of USB. `e2e/ledger.test.mjs` and
   `e2e/devices/trezor.mjs` use it. The second one is not in `scripts/check.sh`: run it after changes in `core/src/hardware`.
+- The command `account` of `headless.rs` also selects the account. In `e2e/signing.test.mjs` a test that uses it goes last,
+  or the tests after it wait forever for a review.
 - `e2e/app.test.mjs` uses the real window through Xvfb and xdotool. After a layout change, its click positions may need an update.
 - The `backend-winit-x11` feature keeps Wayland-only crates out of the tree. It changes nothing on Windows and macOS.
 - `history` is this app's own record of sent transactions. The Electron app's activity lists stay untouched beside it.

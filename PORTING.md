@@ -113,6 +113,9 @@ The switch was made on 2026-12-24, in the repo and on the owner's computer. `scr
 `Saf0o.electron`.
 
 ## Working notes
+- Open: `cargo audit`, and so `scripts/check.sh`, fails since 2026-12-30 on `zbus` 5.19.0 (RUSTSEC-2026-0740, -0724) and `zvariant`
+  5.15.1 (RUSTSEC-2026-0741). Only Linux builds use them, through `accesskit_unix`. Fixed in 5.19.2 and 5.15.2: update
+  when these are 7 days old and the owner agrees.
 - Order inside a feature: core with tests, `examples/headless.rs` command, `e2e/`, screen, `scripts/pictures.sh`, look at it.
 - Build on Linux: `export PKG_CONFIG_PATH=$PWD/target/fontconfig` (the folder is made by `scripts/pictures.sh`).
 - Full check: `scripts/check.sh`, about 45 s. It runs lint (Linux, Windows, macOS), unit tests, `e2e/` and `cargo audit` at the
