@@ -1615,8 +1615,10 @@ mod pictures {
     /// Binary PPM: a picture without an image encoder dependency.
     fn save(app: &App, folder: &std::path::Path, name: &str) {
         let shot = app.window().take_snapshot().expect("snapshot");
+        // What shows through is a white page, the hardest thing to read light text on.
+        let over_white = |value: u8, alpha: u8| (value as u32 * alpha as u32 / 255) as u8 + (255 - alpha);
         let mut out = format!("P6 {} {} 255\n", shot.width(), shot.height()).into_bytes();
-        out.extend(shot.as_slice().iter().flat_map(|p| [p.r, p.g, p.b]));
+        out.extend(shot.as_slice().iter().flat_map(|p| [p.r, p.g, p.b].map(|value| over_white(value, p.a))));
         fs::write(folder.join(format!("{name}.ppm")), out).expect("write snapshot");
     }
 
@@ -1864,6 +1866,25 @@ mod pictures {
                     Ok(id) => step(name, Box::new(move |ui, app| ui.open_review(app, &id))).await,
                     Err(error) => eprintln!("{name}: {}", error.message),
                 }
+            }
+            for (name, glass, page) in [
+                ("glass-home", 0.75, Page::Control),
+                ("glass-settings", 0.75, Page::Settings),
+                ("glass-accounts", 0.75, Page::Accounts),
+                ("glass-send", 0.75, Page::Send),
+                ("glass-less", 0.4, Page::Settings),
+            ] {
+                step(
+                    name,
+                    Box::new(move |ui, app| {
+                        app.set_clear(true);
+                        app.global::<Theme>().set_glass(glass);
+                        ui.go(app, Page::Home);
+                        app.set_side_open(true);
+                        ui.go(app, page);
+                    }),
+                )
+                .await;
             }
             let _ = slint::quit_event_loop();
         });

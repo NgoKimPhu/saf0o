@@ -49,7 +49,8 @@ in the history: `git show electron:main/index.ts`. Its `AGENTS.md` and `PATCHES.
   only through an optional feature that nothing turns on, so `.cargo/audit.toml` ignores it. Lift that when a build uses it.
 - MetaSleuth's Cloudflare check refuses HTTP/1.1 and accepts HTTP/2 with the same headers: keep reqwest's `http2` feature.
 
-- `scripts/pictures.sh <folder>` renders every screen. It also shows how to build on Linux without fontconfig headers.
+- `scripts/pictures.sh <folder>` renders every screen. The `glass-*` ones are see-through over a white page: look at them after a
+  change of colors. All colors come from `Theme` in `app/ui/widgets.slint`, most with a second value for a see-through window. It also shows how to build on Linux without fontconfig headers.
 - `SAF0O_FAKE_DEVICE=<address:port>` in a debug build talks to a hardware wallet over UDP instead of USB. `e2e/ledger.test.mjs` and
   `e2e/devices/trezor.mjs` use it. The second one is not in `scripts/check.sh`: run it after changes in `core/src/hardware`.
 - `e2e/app.test.mjs` uses the real window through Xvfb and xdotool. After a layout change, its click positions may need an update.

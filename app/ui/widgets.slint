@@ -1,22 +1,42 @@
 // Values copied from saf0o resources/base.styl.
 export global Theme {
     out property <color> bg: #08090c;
-    out property <color> card: #0c0e14;
+    out property <color> card: glass == 0 ? #0c0e14 : #0a0c1280;
     /// Boxes with text on the background of a panel. They let what is behind the window through as the panel does.
-    out property <color> box: glass == 0 ? #0b0d13 : #0a0c1261;
+    property <color> box-top: glass == 0 ? #11151d : #1a202a61;
+    property <color> box-bottom: glass == 0 ? #0a0c11 : #0a0c1261;
+    out property <brush> box: @linear-gradient(180deg, box-top 0%, box-bottom 100%);
+    /// Buttons lie on a box, so they let through a part too, or they look like holes in it.
+    property <color> button-top: glass == 0 ? #1b212b : #39435273;
+    property <color> button-bottom: glass == 0 ? #11151c : #1a202973;
+    out property <brush> button: @linear-gradient(180deg, button-top 0%, button-bottom 100%);
+    property <color> button-hover-top: glass == 0 ? #242c38 : #4b576a8c;
+    property <color> button-hover-bottom: glass == 0 ? #181e27 : #28313d8c;
+    out property <brush> button-hover: @linear-gradient(180deg, button-hover-top 0%, button-hover-bottom 100%);
+    out property <brush> primary: @linear-gradient(180deg, #12bb91 0%, #009b76 100%);
+    out property <brush> primary-hover: @linear-gradient(180deg, #2bcfa6 0%, #0bae87 100%);
+    property <color> selected-top: glass == 0 ? #0e3329 : #0e3b30b3;
+    property <color> selected-bottom: glass == 0 ? #09221c : #0a2620b3;
+    out property <brush> selected: @linear-gradient(180deg, selected-top 0%, selected-bottom 100%);
+    /// A dark edge around light text, for what is behind the window can be as light as the text.
+    out property <color> halo: glass == 0 ? transparent : #080b0f99;
+    /// Behind light text and icons that lie on no box, when the window is see-through.
+    out property <color> bar: glass == 0 ? transparent : #0a0c1261;
     out property <color> footer: #0d1019;
-    out property <color> border: #262d38;
+    out property <color> border: glass == 0 ? #262d38 : #262d3880;
     out property <color> hover: #ffffff0d;
-    out property <color> selected: #0a2620;
     out property <color> text: #f0f6f6;
-    out property <color> text-2: #cdd6d8;
-    out property <color> muted: #a6b1b5;
+    out property <color> text-2: glass == 0 ? #cdd6d8 : #e6eeef;
+    out property <color> muted: glass == 0 ? #a6b1b5 : #dde5e7;
+    out property <color> disabled: glass == 0 ? #5b656d : #f0f6f680;
     out property <color> inverse: #0b0f12;
     out property <color> accent: #00a880;
     out property <color> accent-hover: #14bf95;
-    out property <color> danger: #df8377;
-    out property <color> warning: #ddb467;
-    out property <color> success: #8fb687;
+    /// Green text and icons.
+    out property <color> link: glass == 0 ? #14bf95 : #7df2d0;
+    out property <color> danger: glass == 0 ? #df8377 : #ffb9ae;
+    out property <color> warning: glass == 0 ? #ddb467 : #ffdc96;
+    out property <color> success: glass == 0 ? #8fb687 : #bdeab2;
     out property <color> focus: #3fd1ad;
     out property <string> mono: "Saf0o Mono";
     /// How much of what is behind the window shows through its background: 0 is nothing. Text and buttons stay solid.
@@ -32,11 +52,12 @@ export component Label inherits Text {
     color: Theme.text;
     font-size: 14px;
     vertical-alignment: center;
+    stroke: Theme.halo; stroke-width: 1px; stroke-style: outside;
 }
 
 export component Muted inherits Label { color: Theme.muted; font-size: 13px; }
 export component Mono inherits Label { font-family: Theme.mono; font-size: 13px; }
-export component Paragraph inherits Text { color: Theme.text-2; font-size: 14px; wrap: word-wrap; }
+export component Paragraph inherits Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; color: Theme.text-2; font-size: 14px; wrap: word-wrap; }
 export component Divider inherits Rectangle { height: 1px; background: Theme.border; }
 
 export global Panels {
@@ -100,6 +121,7 @@ export component Enter inherits Rectangle {
 
 /// A heading inside a card.
 export component Heading inherits Text {
+    stroke: Theme.halo; stroke-width: 1px; stroke-style: outside;
     color: Theme.muted; font-family: Theme.mono; font-size: 12px; letter-spacing: 1px; vertical-alignment: center;
 }
 
@@ -139,10 +161,11 @@ export component Action inherits Pressable {
     border-radius: 6px;
     border-width: self.focused ? 2px : 1px;
     border-color: self.focused ? Theme.focus : (primary || chosen) && root.enabled ? Theme.accent-hover : Theme.border;
-    background: primary && root.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : chosen ? Theme.selected : (self.hovered ? #1a2029 : #12161d);
+    background: primary && root.enabled ? (self.hovered ? Theme.primary-hover : Theme.primary) : chosen ? Theme.selected : (self.hovered ? Theme.button-hover : Theme.button);
     caption := Label {
         text: root.text;
-        color: !root.enabled ? #5b656d : primary ? Theme.inverse : root.ink;
+        color: !root.enabled ? Theme.disabled : primary ? Theme.inverse : root.ink;
+        stroke: primary ? transparent : Theme.halo;
         font-size: small ? 13px : 14px;
         font-weight: 600;
         horizontal-alignment: center;
@@ -194,7 +217,7 @@ export component Header inherits Rectangle {
     in property <bool> closable: true;
     in property <bool> back: true;
     callback back-clicked();
-    height: 60px;
+    height: 60px; background: Theme.bar;
     HorizontalLayout {
         padding-left: root.back ? 8px : 16px; padding-right: 8px; spacing: 8px;
         if root.back: VerticalLayout { alignment: center; IconButton { glyph: Glyph.back; label: "Back"; clicked => { root.back-clicked(); } } }
@@ -271,7 +294,7 @@ export component Toggle inherits HorizontalLayout {
             accessible-role: AccessibleRole.switch;
             accessible-checkable: true;
             accessible-checked: root.checked;
-            background: root.checked ? Theme.accent : #252c36;
+            background: root.checked ? Theme.accent : Theme.glass == 0 ? #252c36 : #1a2029b3;
             border-width: self.focused ? 2px : 0; border-color: Theme.focus;
             clicked => { root.toggled(!root.checked); }
             Rectangle {
@@ -299,7 +322,7 @@ export component Check inherits Pressable {
                 width: 18px; height: 18px; border-radius: 4px;
                 border-width: root.focused ? 2px : 1px; border-color: root.focused ? Theme.focus : Theme.muted;
                 background: checked ? Theme.accent : transparent;
-                Label { text: checked ? "✓" : ""; color: Theme.inverse; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
+                Label { text: checked ? "✓" : ""; color: Theme.inverse; stroke: transparent; font-weight: 600; horizontal-alignment: center; accessible-role: none; }
             }
         }
         Label { text: root.text; horizontal-stretch: 1; accessible-role: none; }
@@ -329,10 +352,10 @@ export component Notice inherits Rectangle {
     in property <string> text;
     in property <color> ink: Theme.warning;
     border-radius: 6px;
-    background: ink.with-alpha(0.10);
+    background: Theme.glass == 0 ? ink.with-alpha(0.10) : Theme.bar;
     border-width: 1px; border-color: ink.with-alpha(0.35);
     HorizontalLayout {
         padding: 12px;
-        Text { text: root.text; color: root.ink; font-size: 13px; wrap: word-wrap; horizontal-stretch: 1; }
+        Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: root.text; color: root.ink; font-size: 13px; wrap: word-wrap; horizontal-stretch: 1; }
     }
 }

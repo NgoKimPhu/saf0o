@@ -55,7 +55,7 @@ component Nav inherits HorizontalLayout {
         label: tab.name; horizontal-stretch: 1; height: 36px; border-radius: 6px;
         accessible-role: AccessibleRole.tab;
         accessible-item-selected: tab.page == root.page;
-        background: tab.page == root.page ? Theme.selected : self.hovered ? Theme.hover : transparent;
+        background: tab.page == root.page ? Theme.selected : self.hovered ? Theme.button-hover : Theme.bar;
         border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : tab.page == root.page ? Theme.accent : Theme.border;
         clicked => { root.go(tab.page); }
         Label { text: tab.name; horizontal-alignment: center; accessible-role: none; }
@@ -104,7 +104,7 @@ component AccountRow inherits Pressable {
     height: 60px; border-radius: 8px;
     border-width: self.focused ? 2px : 1px;
     border-color: self.focused ? Theme.focus : account.selected ? Theme.accent : Theme.border;
-    background: account.selected ? (Theme.glass == 0 ? Theme.selected : Theme.selected.with-alpha(0.7)) : self.hovered ? (Theme.glass == 0 ? #171a20 : Theme.hover) : Theme.box;
+    background: account.selected ? Theme.selected : self.hovered ? (Theme.glass == 0 ? #171a20 : Theme.hover) : Theme.box;
     HorizontalLayout {
         padding: 10px; padding-left: 12px; padding-right: 12px + room; spacing: 12px;
         VerticalLayout {
@@ -114,7 +114,7 @@ component AccountRow inherits Pressable {
         }
         if account.requests > 0 && !account.selected: VerticalLayout {
             alignment: center;
-            Rectangle { width: 22px; height: 22px; border-radius: 11px; background: Theme.accent; Label { text: account.requests; font-size: 12px; font-weight: 600; color: Theme.inverse; horizontal-alignment: center; accessible-role: none; } }
+            Rectangle { width: 22px; height: 22px; border-radius: 11px; background: Theme.accent; Label { text: account.requests; font-size: 12px; font-weight: 600; color: Theme.inverse; stroke: transparent; horizontal-alignment: center; accessible-role: none; } }
         }
         VerticalLayout {
             spacing: 2px; alignment: center;
@@ -198,7 +198,7 @@ component AccountBar inherits Rectangle {
     in-out property <bool> choosing;
     in-out property <bool> side-open;
     callback copy();
-    height: 64px;
+    height: 64px; background: Theme.bar;
     HorizontalLayout {
         padding-left: 8px; padding-right: 8px; spacing: 2px;
         if !left: VerticalLayout { alignment: center; IconButton { glyph: side-open ? Glyph.panel-split : Glyph.panel-single; label: side-open ? "Close the control panel" : "Open the control panel"; clicked => { side-open = !side-open; } } }
@@ -221,7 +221,7 @@ component AccountBar inherits Rectangle {
                 }
             }
         }
-        if account.id != "": VerticalLayout { alignment: center; IconButton { glyph: Glyph.eye; ink: Panels.private ? Theme.accent : Theme.text-2; label: Panels.private ? "Show balances" : "Hide balances"; clicked => { Panels.private = !Panels.private; } } }
+        if account.id != "": VerticalLayout { alignment: center; IconButton { glyph: Glyph.eye; ink: Panels.private ? Theme.link : Theme.text-2; label: Panels.private ? "Show balances" : "Hide balances"; clicked => { Panels.private = !Panels.private; } } }
         if account.id != "": VerticalLayout { alignment: center; IconButton { glyph: Glyph.copy; label: "Copy the address"; clicked => { root.copy(); } } }
         if left: VerticalLayout { alignment: center; IconButton { glyph: side-open ? Glyph.panel-split : Glyph.panel-single; label: side-open ? "Close the control panel" : "Open the control panel"; clicked => { side-open = !side-open; } } }
     }
@@ -317,19 +317,19 @@ export component HomePage inherits Rectangle {
                     VerticalLayout {
                         padding: 14px; spacing: 10px;
                         Heading { text: "PORTFOLIO BALANCE"; }
-                        Text { text: account.id == "" ? "–" : Panels.private ? "$****" : account.total; color: Theme.text; font-family: Theme.mono; font-size: 38px; height: 48px; vertical-alignment: center; overflow: elide; }
+                        Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: account.id == "" ? "–" : Panels.private ? "$****" : account.total; color: Theme.text; font-family: Theme.mono; font-size: 38px; height: 48px; vertical-alignment: center; overflow: elide; }
                         if account.id == "": Action { text: "Add an account"; primary: true; clicked => { root.go(Page.add); } }
                         if account.id != "": HorizontalLayout {
                             spacing: 6px; alignment: start;
                             for item in [{ name: "Receive", glyph: Glyph.qr, main: false }, { name: "Send", glyph: Glyph.send, main: true }]: Pressable {
                                 label: item.name; enabled: !item.main || account.can-sign; width: 108px; height: 44px; border-radius: 6px;
                                 border-width: self.focused ? 2px : 1px; border-color: self.focused ? Theme.focus : item.main && self.enabled ? Theme.accent-hover : Theme.border;
-                                background: item.main && self.enabled ? (self.hovered ? Theme.accent-hover : Theme.accent) : (self.hovered ? #1a2029 : #12161d);
+                                background: item.main && self.enabled ? (self.hovered ? Theme.primary-hover : Theme.primary) : (self.hovered ? Theme.button-hover : Theme.button);
                                 clicked => { if (item.main) { root.send(""); } else { root.receive(); receiving = true; } }
                                 HorizontalLayout {
                                     alignment: center; spacing: 8px;
-                                    VerticalLayout { alignment: center; Icon { glyph: item.glyph; size: 16px; ink: !item.main ? Theme.text : account.can-sign ? Theme.inverse : #5b656d; } }
-                                    Label { text: item.name; font-weight: 600; color: !item.main ? Theme.text : account.can-sign ? Theme.inverse : #5b656d; accessible-role: none; }
+                                    VerticalLayout { alignment: center; Icon { glyph: item.glyph; size: 16px; ink: !item.main ? Theme.text : account.can-sign ? Theme.inverse : Theme.disabled; } }
+                                    Label { text: item.name; font-weight: 600; color: !item.main ? Theme.text : account.can-sign ? Theme.inverse : Theme.disabled; stroke: item.main ? transparent : Theme.halo; accessible-role: none; }
                                 }
                             }
                         }
@@ -363,7 +363,7 @@ export component HomePage inherits Rectangle {
                                     Label { text: request.title; font-weight: 600; overflow: elide; accessible-role: none; }
                                     Mono { text: request.origin; font-size: 12px; color: Theme.muted; overflow: elide; accessible-role: none; }
                                 }
-                                Label { text: "Review →"; color: Theme.accent-hover; font-weight: 600; accessible-role: none; }
+                                Label { text: "Review →"; color: Theme.link; font-weight: 600; accessible-role: none; }
                             }
                         }
                     }
@@ -462,7 +462,7 @@ export component HomePage inherits Rectangle {
                 padding: 20px; spacing: 14px;
                 Label { text: "Receive assets"; font-size: 16px; font-weight: 600; horizontal-alignment: center; }
                 HorizontalLayout { alignment: center; Image { source: code; width: 185px; height: 185px; image-rendering: pixelated; accessible-role: image; accessible-label: "QR code of the address"; } }
-                Text { text: account.id; color: Theme.text; font-family: Theme.mono; font-size: 13px; wrap: char-wrap; horizontal-alignment: center; min-width: 0px; }
+                Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: account.id; color: Theme.text; font-family: Theme.mono; font-size: 13px; wrap: char-wrap; horizontal-alignment: center; min-width: 0px; }
                 Action { text: "Copy address"; clicked => { root.copy(); receiving = false; } }
             }
         }
@@ -615,7 +615,7 @@ export component AddPage inherits VerticalLayout {
             if kind == AddKind.single: VerticalLayout {
                 spacing: 14px;
                 Paragraph { text: "Write this key down or store it in a safe place. Anyone who has it can take your money. Without it, nobody can restore the account."; }
-                Card { VerticalLayout { padding: 16px; Text { text: root.phrase; color: Theme.text; font-family: Theme.mono; font-size: 14px; wrap: char-wrap; min-width: 0px; } } }
+                Card { VerticalLayout { padding: 16px; Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: root.phrase; color: Theme.text; font-family: Theme.mono; font-size: 14px; wrap: char-wrap; min-width: 0px; } } }
                 Check { text: "I saved the key"; checked <=> root.saved; }
             }
             if kind == AddKind.keystore: Field { label: "Password of the file"; secret: true; text <=> root.file-password; }
@@ -827,7 +827,7 @@ export component SendPage inherits VerticalLayout {
 component ReviewBody inherits VerticalLayout {
     in property <Review> review;
     spacing: 16px;
-    Text { text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; min-width: 0px; }
+    Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: review.title; color: Theme.text; font-size: 23px; font-weight: 600; wrap: word-wrap; min-width: 0px; }
     for warning in review.warnings: Notice { text: warning; }
     if review.changes.length > 0: Card {
         VerticalLayout {
@@ -848,7 +848,7 @@ component ReviewBody inherits VerticalLayout {
     for line in review.lines: HorizontalLayout {
         spacing: 16px;
         Muted { text: line.label; width: 96px; vertical-alignment: top; }
-        Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
+        Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
         if line.copy != "": VerticalLayout { alignment: start; CopyButton { value: line.copy; } }
     }
     for fact in review.facts: HorizontalLayout {
@@ -865,7 +865,7 @@ component ReviewBody inherits VerticalLayout {
         }
     }
     if review.body != "": Card {
-        VerticalLayout { padding: 14px; Text { text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; min-width: 0px; } }
+        VerticalLayout { padding: 14px; Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: review.body; color: Theme.text-2; font-family: Theme.mono; font-size: 12px; wrap: word-wrap; min-width: 0px; } }
     }
 }
 
@@ -1068,7 +1068,7 @@ export component RecordPage inherits VerticalLayout {
             for line in root.lines: HorizontalLayout {
                 spacing: 16px;
                 Muted { text: line.label; width: 84px; vertical-alignment: top; }
-                Text { text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
+                Text { stroke: Theme.halo; stroke-width: 1px; stroke-style: outside; text: line.value; color: Theme.text; font-size: 13px; font-family: line.mono ? Theme.mono : "Saf0o Sans"; wrap: line.mono ? char-wrap : word-wrap; horizontal-stretch: 1; min-width: 0px; }
                 if line.copy != "": VerticalLayout { alignment: start; CopyButton { value: line.copy; } }
             }
         }
