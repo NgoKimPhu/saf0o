@@ -393,6 +393,10 @@ fn review(wallet: &Wallet, main: &Main, request: &Pending) -> Review {
                     incoming: change.gain,
                 }
             }));
+            if let Some(percent) = wallet.swap_loss(operation) {
+                view.loss =
+                    format!("Receives about {percent}% less than it sends (in dollars, at DefiLlama's prices)").into();
+            }
             view.warnings = model(operation.warnings.iter().map(SharedString::from));
             view.notes = model(operation.notes.iter().map(SharedString::from));
             let (fee, price) = fee_text(main, &request.account, operation.chain, operation.max_fee());

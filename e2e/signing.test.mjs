@@ -8,7 +8,7 @@ import path from 'node:path'
 import { createInterface } from 'node:readline'
 import { after, before, beforeEach, test } from 'node:test'
 
-import { chain, electron, listen, listenWeb, pointAt, reset, until, web, word } from './node.mjs'
+import { chain, electron, listen, listenWeb, pause, pointAt, reset, until, web, word } from './node.mjs'
 
 const WebSocket = electron('ws')
 const { AbiCoder, Interface, dnsEncode, Transaction, getCreateAddress, verifyMessage, verifyTypedData, verifyAuthorization, id } = electron('ethers')
@@ -757,6 +757,32 @@ test('source code leaves only when it is the code on chain, and its state is fol
   const [job] = await wallet.command('publications')
   assert.equal(job.destinations.find(({ destination }) => destination === 'blockscout-forwarded').explorerUrl, 'https://eth.blockscout.com/address/x')
   assert.ok(!JSON.stringify(job).includes('contract A {}'), 'the source is not stored')
+})
+
+test('a swap that loses money is pointed out, but only at prices that can be trusted', async () => {
+  const [sold, bought] = ['5b', '5c'].map((byte) => '0x' + byte.repeat(20))
+  const log = (address, from, to, amount) => ({ address, topics: ['0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef', '0x' + word(from), '0x' + word(to)], data: '0x' + word(amount) })
+  chain.simulate = () => ({ status: '0x1', gasUsed: '0x5208', logs: [log(sold, account, OTHER, 1000e6), log(bought, OTHER, account, 500e6)] })
+  const now = Math.floor(Date.now() / 1000)
+  const loss = async (quote) => {
+    const good = { price: 1, confidence: 0.99, timestamp: now }
+    // The price is asked for once for each review, so wait until it arrived.
+    const before = web.asked.length
+    web.replies = { 'coins.llama.fi/prices/current': { coins: { [`ethereum:${sold}`]: good, [`ethereum:${bought}`]: { ...good, ...quote } } } }
+    const sent = request('eth_sendTransaction', [{ to: OTHER }])
+    await review()
+    await until(() => web.asked.slice(before).some((asked) => JSON.stringify(asked).includes('llama')))
+    await pause(200)
+    const percent = await wallet.command('swap-loss')
+    await wallet.command('decline')
+    await sent
+    return percent
+  }
+  assert.equal(await loss({}), 50)
+  assert.equal(await loss({ price: 1.95 }), null)
+  // A made-up price must not fake a loss.
+  assert.equal(await loss({ confidence: 0.5 }), null)
+  assert.equal(await loss({ timestamp: now - 3 * 60 * 60 }), null)
 })
 
 test('an account gets the ENS name it chose, also one chosen for all networks', async () => {

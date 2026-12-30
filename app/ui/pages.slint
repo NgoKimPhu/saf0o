@@ -16,7 +16,7 @@ export struct ApprovalItem { call: int, token: string, amount: string, unlimited
 export struct FactItem { address: string, level: string, tone: int, detail: string }
 export struct Review {
     id: string, title: string, origin: string, chain: string, button: string,
-    lines: [Line], changes: [Change], warnings: [string], notes: [string], body: string,
+    lines: [Line], changes: [Change], loss: string, warnings: [string], notes: [string], body: string,
     fee: string, fee-usd: string, problem: string, signs: bool, access: bool, editable: bool,
     signer: string, signer-address: string, locked: bool, watch: bool,
     max-fee: string, priority: string, gas: string, nonce: string, next-nonce: string, risks: string, replaces: bool, unnamed: string,
@@ -842,6 +842,7 @@ component ReviewBody inherits VerticalLayout {
                     if change.usd != "": Mono { text: change.usd; font-size: 12px; color: Theme.text-2; horizontal-alignment: right; }
                 }
             }
+            if review.loss != "": Notice { text: review.loss; }
         }
     }
     for line in review.lines: HorizontalLayout {

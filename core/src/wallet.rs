@@ -94,6 +94,8 @@ pub struct Wallet {
     pub(crate) tokens: Mutex<HashMap<(u64, Address), Token>>,
     /// The last price of each asset by `price_id`, also of tokens that no account holds.
     pub(crate) prices: Mutex<HashMap<String, f64>>,
+    /// Prices a scam token cannot easily fake, with the time of the quote in seconds.
+    pub(crate) trusted_prices: Mutex<HashMap<String, (f64, u64)>>,
     pub(crate) allowance_checks: Mutex<crate::allowances::Checks>,
     /// Records that were reported as slow already.
     pub(crate) slow: Mutex<HashSet<String>>,
@@ -135,6 +137,7 @@ impl Wallet {
             sending: tokio::sync::Mutex::default(),
             tokens: Mutex::default(),
             prices: Mutex::default(),
+            trusted_prices: Mutex::default(),
             allowance_checks: Mutex::default(),
             slow: Mutex::default(),
             explorers: Mutex::default(),

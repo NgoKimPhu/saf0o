@@ -11,7 +11,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::{sync::broadcast::error::RecvError, time::Instant};
 
-use crate::{Wallet, operation::Token, rpc::RpcResult, state::Main, wallet::Event, web};
+use crate::{
+    Wallet, now_ms,
+    operation::{Operation, Token},
+    rpc::RpcResult,
+    state::Main,
+    wallet::Event,
+    web,
+};
 
 /// The same address on every supported network.
 pub(crate) const MULTICALL: Address = address!("cA11bde05977b3631167028862bE2a173976CA11");
@@ -23,6 +30,11 @@ const PRICE_REFRESH: Duration = Duration::from_secs(5 * 60);
 const DISCOVERY: Duration = Duration::from_secs(30 * 60);
 /// A pool with less than this can be moved to any price.
 const MIN_RESERVE_USD: f64 = 10_000.0;
+/// What DefiLlama must say about its own price before the wallet warns because of it.
+const MIN_CONFIDENCE: f64 = 0.9;
+const MAX_QUOTE_AGE_S: u64 = 2 * 60 * 60;
+/// A swap that gives back a smaller part than this gets a warning.
+const FAIR_SWAP: f64 = 0.95;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Holding {
@@ -274,6 +286,23 @@ impl Wallet {
         })
     }
 
+    /// How many percent less a swap gives back than it takes. `None` when that is little, or when any side has no
+    /// trusted price: a made-up price must neither fake a loss nor hide one.
+    pub fn swap_loss(&self, operation: &Operation) -> Option<u32> {
+        let trusted = self.trusted_prices.lock().unwrap();
+        let (mut sent, mut received) = (0.0, 0.0);
+        for change in operation.changes.iter().filter(|change| change.item.is_none()) {
+            let decimals = change.token.map_or(Some(18), |token| Some(operation.tokens.get(&token)?.decimals))?;
+            let (price, quoted) = trusted.get(&price_id(operation.chain, change.token)?)?;
+            if (now_ms() / 1000).abs_diff(*quoted) > MAX_QUOTE_AGE_S {
+                return None;
+            }
+            let side = if change.gain { &mut received } else { &mut sent };
+            *side += f64::from(change.amount) / 10f64.powi(decimals.into()) * price;
+        }
+        loss(sent, received)
+    }
+
     /// Asks DefiLlama, then GeckoTerminal for what is missing. Only token addresses leave the computer, never
     /// the account.
     pub(crate) async fn load_prices(&self, ids: HashSet<(u64, Option<Address>)>) {
@@ -288,6 +317,10 @@ impl Wallet {
             let url = format!("https://coins.llama.fi/prices/current/{}", part.join(","));
             if let Some(reply) = prices_from(&url).await {
                 prices.extend(llama_prices(&reply));
+                let mut trusted = self.trusted_prices.lock().unwrap();
+                // A price that lost its trust must not stay.
+                trusted.retain(|id, _| !part.contains(id));
+                trusted.extend(trusted_prices(&reply));
             }
         }
         let mut missing: HashMap<u64, Vec<String>> = HashMap::new();
@@ -334,6 +367,20 @@ fn valid(price: &f64) -> bool {
 fn llama_prices(reply: &Value) -> HashMap<String, f64> {
     let coins = reply["coins"].as_object().into_iter().flatten();
     coins.filter_map(|(id, coin)| Some((id.to_lowercase(), coin["price"].as_f64().filter(valid)?))).collect()
+}
+
+fn trusted_prices(reply: &Value) -> HashMap<String, (f64, u64)> {
+    let coins = reply["coins"].as_object().into_iter().flatten();
+    let trusted = |(id, coin): (&String, &Value)| {
+        coin["confidence"].as_f64().filter(|confidence| *confidence >= MIN_CONFIDENCE)?;
+        Some((id.to_lowercase(), (coin["price"].as_f64().filter(valid)?, coin["timestamp"].as_u64()?)))
+    };
+    coins.filter_map(trusted).collect()
+}
+
+/// The loss in percent, when something is both sent and received and the loss is worth a warning.
+fn loss(sent: f64, received: f64) -> Option<u32> {
+    (received > 0.0 && received < sent * FAIR_SWAP).then(|| ((1.0 - received / sent) * 100.0).round() as u32)
 }
 
 fn gecko_prices(reply: &Value, chain: &str) -> HashMap<String, f64> {
@@ -480,6 +527,14 @@ mod tests {
         assert!(gecko_prices(&token("9000", "2"), "base").is_empty());
         assert!(gecko_prices(&token("20000", "NaN"), "base").is_empty());
         assert!(llama_prices(&json!({ "coins": { "x": { "price": -1 }, "y": { "price": "1" } } })).is_empty());
+    }
+
+    #[test]
+    fn only_a_swap_with_a_real_loss_is_pointed_out() {
+        assert_eq!((loss(1000.0, 940.0), loss(1000.0, 500.0)), (Some(6), Some(50)));
+        assert_eq!((loss(1000.0, 960.0), loss(1000.0, 1100.0)), (None, None));
+        // A plain payment is not a bad swap.
+        assert_eq!((loss(1000.0, 0.0), loss(0.0, 5.0)), (None, None));
     }
 
     #[test]

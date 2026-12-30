@@ -37,9 +37,8 @@ tests, then tick the item.
 - [x] Decoded calls and contract names in reviews (`main/reveal`, `main/contracts`). Proxies are followed through the user's node
 - [x] Reputation labels, each with its setting (`main/reputation`, `etherscanReputation`, `metasleuthLabels`)
 - [x] MetaSleuth on by default, as in the old app
-- [ ] Swap-loss warning (owner, 2026-11-21): when every token in a review has a trusted price and it receives less than 95 % of
-      what it sends, say "Receives about N% less than it sends". The old app: `summarizeBalancePreview` in
-      `resources/domain/transaction/balanceChanges.ts`, shown in `resources/Components/BalancePreview`
+- [x] Swap-loss warning: when every token in a review has a trusted price and it receives less than 95 % of what it sends.
+      Trusted is a DefiLlama price with a confidence of 0.9, at most two hours old. It does not stop the signature
 - [x] Failed batches: retry, or run the calls separately (`retryWalletCallsRequest`, `runWalletCallsSeparately`)
 
 ## 2. Hardware wallets
