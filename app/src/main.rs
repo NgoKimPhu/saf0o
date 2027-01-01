@@ -419,6 +419,8 @@ fn place(app: &App, size: f32) {
 fn back_from_contact(ui: &Ui, app: &App) {
     let back = app.get_contact_back();
     if back == Page::Review {
+        // Or the control panel shows the form again when it opens next.
+        app.set_side(Page::Control);
         app.set_side_open(false);
     }
     ui.go(app, back);
@@ -541,14 +543,11 @@ fn connect(app: &App, ui: &Ui) {
         let work = async move {
             let id = found.await?;
             wallet.save_contact(&id, &name, &note, checked.then_some(how.as_str()), known)?;
-            Ok(ContactItem { known: true, id: id.as_str().into(), name, note, checked, how })
+            Ok(())
         };
-        ui.run(work, move |ui, app, contact| match saf0o_core::ens::is_name(&address) {
-            // Show the address that was found, so the user can check it.
-            true => app.set_contact(contact),
-            false => back_from_contact(ui, app),
-        });
+        ui.run(work, |ui, app, ()| back_from_contact(ui, app));
     });
+    on!(on_leave_contact, |ui, app| back_from_contact(ui, &app));
     on!(on_remove_contact, |ui, app, id| {
         if let Ok(address) = id.parse() {
             ui.wallet.remove_contact(address);

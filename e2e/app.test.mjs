@@ -174,6 +174,51 @@ test('a request is never hidden behind the control panel', { timeout: 15000 }, a
   await pause(300)
 })
 
+test('the contact page closes with its back button and after saving', { timeout: 30000 }, async () => {
+  const contacts = async () => Object.values(JSON.parse(await readFile(path.join(directory, 'state.json'))).addressBook ?? {}).map(({ name }) => name).sort()
+  const named = (...names) => until(contacts, (list) => list.join() === names.join(), 300)
+  const [BACK, NAME, ADDRESS, SAVE, ADD] = [[28, 30], [200, 120], [200, 205], [200, 407], [338, 30]]
+  // In a wide window the review stays beside the contact page, so going to the review alone closed nothing.
+  xdo('windowsize', window, 850, 900)
+  await pause(300)
+  for (const save of [false, true]) {
+    const sent = request('eth_sendTransaction', [{ to: '0x' + '55'.repeat(20), value: '0x5' }])
+    await pause(800)
+    // "Save the address as a contact"
+    await click(425, 296)
+    if (save) {
+      await click(...NAME)
+      xdo('type', 'Bob')
+      await click(...SAVE)
+      await named('Bob')
+    } else await click(...BACK)
+    await pause(400)
+    // Only when the page is closed the review has the whole width, with its decline button at the left.
+    await click(150, 861)
+    assert.ok((await sent).error)
+  }
+  xdo('windowsize', window, 425, 900)
+  await pause(300)
+
+  // An ENS name kept the page open, and saving again did too.
+  chain.ens = { 'carol.eth': '0x' + '66'.repeat(20) }
+  await click(28, 32)
+  await click(120, 173)
+  const add = async (name, address) => {
+    await click(...ADD)
+    await click(...NAME)
+    xdo('type', name)
+    await click(...ADDRESS)
+    xdo('type', address)
+    await click(...SAVE)
+  }
+  await add('Carol', 'carol.eth')
+  await named('Bob', 'Carol')
+  await add('Dave', '0x' + '77'.repeat(20))
+  await named('Bob', 'Carol', 'Dave')
+  await click(397, 30)
+})
+
 test('the search box of the account list picks an account from the keyboard', { timeout: 25000 }, async () => {
   const selected = async () => {
     const accounts = JSON.parse(await readFile(path.join(directory, 'state.json'), 'utf8')).accounts
