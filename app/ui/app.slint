@@ -428,11 +428,13 @@ export component Tray inherits SystemTrayIcon {
     title: gas;
     callback toggle();
     callback lock();
+    callback reload();
     callback quit();
     clicked => { root.toggle(); }
     Menu {
         MenuItem { title: "Show or hide"; activated => { root.toggle(); } }
         MenuItem { title: "Lock accounts"; activated => { root.lock(); } }
+        MenuItem { title: "Reload UI"; activated => { root.reload(); } }
         MenuItem { title: "Quit"; activated => { root.quit(); } }
     }
 }

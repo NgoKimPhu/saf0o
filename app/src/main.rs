@@ -358,6 +358,18 @@ impl Ui {
         }
     }
 
+    /// For a window that shows something wrong: a new window with the first page. Accounts stay unlocked.
+    fn reload(&self) {
+        let Some(app) = self.app.upgrade() else { return };
+        app.set_side(Page::Control);
+        app.set_side_open(false);
+        self.go(&app, Page::Home);
+        app.set_open(!app.get_clear());
+        let _ = app.hide();
+        let ui = self.clone();
+        slint::Timer::single_shot(Duration::from_millis(100), move || ui.show());
+    }
+
     fn quit(&self) {
         self.wallet.lock_signers();
         if let Err(error) = self.wallet.save() {
@@ -1353,6 +1365,8 @@ fn start(app: &App, tray: &Tray, runtime: &tokio::runtime::Handle, folder: &Path
     });
     let shared = ui.clone();
     tray.on_lock(move || shared.wallet.lock_signers());
+    let shared = ui.clone();
+    tray.on_reload(move || shared.reload());
     let shared = ui.clone();
     tray.on_quit(move || shared.quit());
     let shared = ui.clone();
