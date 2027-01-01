@@ -164,12 +164,21 @@ fn clipped(text: &str) -> String {
     text.char_indices().nth(1200).map_or_else(|| text.into(), |(end, _)| format!("{}…", &text[..end]))
 }
 
+/// A contact is green: the user saved this address. Own accounts and tokens the user added need no line.
+fn contact_fact(main: &Main, address: Address) -> Option<FactItem> {
+    if main.accounts.contains_key(&format!("{address:?}").to_lowercase()) {
+        return None;
+    }
+    let name = main.name_of(address)?;
+    Some(FactItem { address: short(address).into(), level: "Your contact".into(), tone: 1, detail: name.into() })
+}
+
 /// How other services judge the addresses of a request.
 fn judged(wallet: &Wallet, main: &Main, request: &Pending) -> Vec<FactItem> {
     let Ok(account) = request.account.parse() else { return vec![] };
     let item = |address: Address| {
         let (level, tone, detail) = match wallet.standing(main, request.chain, account, address) {
-            Standing::Yours => return None,
+            Standing::Yours => return contact_fact(main, address),
             Standing::Waiting => ("Checking…", 0, String::new()),
             Standing::Assessed(level, facts) => {
                 let (level, tone) = match level {
@@ -1384,6 +1393,17 @@ mod tests {
     fn much_money_behind_a_key_on_this_computer_is_pointed_out() {
         assert!(is_exposed("Phrase", 10_001.0) && is_exposed("Key", 1e6));
         assert!(!is_exposed("Key", 10_000.0) && !is_exposed("Ledger", 1e6) && !is_exposed("Watching", 1e6));
+    }
+
+    #[test]
+    fn a_contact_is_green_in_a_review_and_other_addresses_are_not() {
+        let [friend, own, stranger] = [1, 2, 3].map(Address::repeat_byte);
+        let mut main = Main::default();
+        main.rest.insert("addressBook".into(), serde_json::json!({ format!("{friend:?}"): { "name": "Bob" } }));
+        main.accounts.insert(format!("{own:?}"), serde_json::json!({ "name": "Savings" }));
+        let fact = contact_fact(&main, friend).unwrap();
+        assert_eq!((fact.tone, &*fact.level, &*fact.detail), (1, "Your contact", "Bob"));
+        assert!(contact_fact(&main, own).is_none() && contact_fact(&main, stranger).is_none());
     }
 
     #[test]
