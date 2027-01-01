@@ -18,7 +18,7 @@ use tokio_tungstenite::tungstenite::Message;
 
 use crate::{
     Wallet,
-    gas::Predictor,
+    gas::{Predictor, parse_quantity},
     rpc::{RpcError, RpcResult, quantity},
     state::{Chain, Endpoint},
     wallet::Event,
@@ -112,20 +112,60 @@ impl Chains {
         node.ok_or_else(offline)?.request(method, params).await
     }
 
-    /// The receipt of a transaction, or null. publicnode without a key refuses single receipts on Arbitrum and Optimism as an
-    /// "archive request", but gives those of the whole block. The caller checks the hash.
+    /// The receipt of a transaction, or null. Some nodes refuse it, such as rpc.mevblocker.io/fast with HTTP 404. Then the
+    /// receipts of the whole block may have it, and after that publicnode. The caller checks the hash.
     pub(crate) async fn receipt(&self, chain: u64, hash: B256) -> RpcResult {
         let refusal = match self.request(chain, "eth_getTransactionReceipt", json!([hash])).await {
             Err(refusal) => refusal,
             known => return known,
         };
+        let own = self.receipt_in_block(chain, hash).await;
+        if own.as_ref().is_ok_and(|receipt| !receipt.is_null()) {
+            return own;
+        }
+        match self.public_receipt(chain, hash).await {
+            Some(answer) => answer,
+            None => own.map_err(|_| refusal),
+        }
+    }
+
+    /// publicnode without a key refuses single receipts on Arbitrum and Optimism as an "archive request", but gives those of
+    /// the whole block.
+    async fn receipt_in_block(&self, chain: u64, hash: B256) -> RpcResult {
         let transaction = self.request(chain, "eth_getTransactionByHash", json!([hash])).await?;
         if transaction["blockHash"].is_null() {
             return Ok(Value::Null);
         }
         let mut receipts = self.request(chain, "eth_getBlockReceipts", json!([transaction["blockHash"]])).await?;
         let same = |receipt: &&mut Value| receipt["transactionHash"] == json!(hash);
-        receipts.as_array_mut().and_then(|all| all.iter_mut().find(same)).map(Value::take).ok_or(refusal)
+        receipts
+            .as_array_mut()
+            .and_then(|all| all.iter_mut().find(same))
+            .map(Value::take)
+            .ok_or_else(|| RpcError::new(-32603, "No receipt"))
+    }
+
+    /// The receipt from publicnode, or null once it is as far as the user's node. Before that a missing receipt means
+    /// nothing, and the transaction would look replaced.
+    async fn public_receipt(&self, chain: u64, hash: B256) -> Option<RpcResult> {
+        let url = publicnode(chain)?;
+        let node = self.0.lock().unwrap().get(&chain).and_then(|connection| connection.node.clone())?;
+        if matches!(&node, Node::Http { url: own, .. } if **own == *url) {
+            return None;
+        }
+        let head = parse_quantity(&node.request("eth_blockNumber", json!([])).await.ok()?)?;
+        #[cfg(debug_assertions)]
+        let url = &*web::redirected(url.parse().ok()?).to_string();
+        let public = Node::Http { client: web::client(CONNECT_TIMEOUT)?, url: url.into() };
+        for _ in 0..5 {
+            let reached = parse_quantity(&public.request("eth_blockNumber", json!([])).await.ok()?)? >= head;
+            let receipt = public.request("eth_getTransactionReceipt", json!([hash])).await.ok()?;
+            if reached || !receipt.is_null() {
+                return Some(Ok(receipt));
+            }
+            sleep(Duration::from_secs(1)).await;
+        }
+        Some(Err(RpcError::new(-32603, "The network is behind")))
     }
 }
 

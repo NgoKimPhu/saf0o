@@ -140,6 +140,30 @@ test('a transaction finishes on a node that gives only the receipts of whole blo
   await until(state, (now) => now === 'Confirmed', 1000)
 })
 
+test('a transaction finishes on publicnode when the own node answers 404 for its receipt', async () => {
+  // rpc.mevblocker.io/fast. Apps that wait for the receipt got the error too.
+  chain.missing = 'eth_getTransactionReceipt'
+  const sent = request('eth_sendTransaction', [{ to: OTHER, value: '0x78' }])
+  await review()
+  await wallet.command('approve no')
+  const hash = (await sent).result
+  assert.match((await request('eth_getTransactionReceipt', [hash])).error?.message ?? 'null', /^null$/, 'pending is not an error')
+  const state = async () => (await wallet.command('history')).find((record) => record.sent[0].hash === hash).state
+  // Mined, but publicnode is a block behind: that must not look like a replaced transaction.
+  let block = chain.block
+  let mined = null
+  web.replies['ethereum-rpc.publicnode.com'] = (_, { id, method }) => ({ id, jsonrpc: '2.0', result: method === 'eth_blockNumber' ? '0x' + block.toString(16) : mined })
+  chain.nonce = Transaction.from(chain.mined[0]).nonce + 1
+  chain.block++
+  await pause(1500)
+  assert.equal(await state(), 'Pending')
+  block = chain.block
+  mined = receipt(hash, '0x1')
+  await until(state, (now) => now === 'Confirmed', 1000)
+  assert.equal((await request('eth_getTransactionReceipt', [hash])).result.transactionHash, hash)
+  delete web.replies['ethereum-rpc.publicnode.com']
+})
+
 test('nothing is signed without unlock, funds, a stable contract or the confirmation', async () => {
   chain.code[TOKEN] = '0x6001'
   chain.code[OTHER] = '0x6002'

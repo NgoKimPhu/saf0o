@@ -13,6 +13,8 @@ tests, then tick the item.
 - [x] Receipts on Arbitrum and Optimism. Their default node (publicnode, without a key) refuses `eth_getTransactionReceipt` with
       -32602 "Archive requests require a personal token", but answers `eth_getBlockReceipts` (tried on 2026-12-25). So
       `Chains::receipt` asks for those when a single receipt is refused
+- [x] A node that answers HTTP 404 for a receipt (reported for rpc.mevblocker.io/fast on 2027-01-01). `Chains::receipt` then asks
+      publicnode, which learns the hash and the IP address. Networks that `publicnode` does not list have no such fallback
 - [ ] On Windows the owner uses it since 2026-12-24. Still to try: see "Known limits" in `AGENTS.md`. Measured on
       2026-12-24 with `scripts/measure.ps1`, window open, one watched account: 8.7 MB private, 63 MB working set, 0 % CPU over
       30 s (limits: 60 MB, 0.1 % of a core). Hidden (`-Hide`): 9.2 MB private, 65 MB working set, 0 % CPU. macOS showed 0.3 % with the window open.

@@ -109,7 +109,7 @@ impl<'a> Ask<'a> {
 
 /// The end-to-end tests answer for the outside services. Release builds do not contain this.
 #[cfg(debug_assertions)]
-fn redirected(url: Url) -> Url {
+pub(crate) fn redirected(url: Url) -> Url {
     let Ok(fake) = std::env::var("SAF0O_FAKE_WEB") else { return url };
     let query = url.query().map(|query| format!("?{query}")).unwrap_or_default();
     let place = format!("{fake}/{}{}{query}", url.host_str().unwrap_or_default(), url.path());

@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use alloy_primitives::Address;
+use alloy_primitives::{Address, B256};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use url::Url;
@@ -302,6 +302,12 @@ impl Wallet {
     }
 
     async fn forward(&self, chain: u64, request: &Request) -> RpcResult {
+        // An app waits for the receipt just as the wallet does, so it gets the same fallbacks.
+        if request.method == "eth_getTransactionReceipt"
+            && let Ok([hash]) = serde_json::from_value::<[B256; 1]>(request.params.clone())
+        {
+            return self.chains.receipt(chain, hash).await;
+        }
         let mut result = self.chains.request(chain, &request.method, request.params.clone()).await?;
         // Older libraries read gasPrice even on EIP-1559 transactions.
         if request.method == "eth_getTransactionByHash"
